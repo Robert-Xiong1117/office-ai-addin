@@ -12,6 +12,7 @@ import type { FetchLike } from '../providers/types';
 import { ChatPanel } from './components/ChatPanel';
 import { ConnectorPanel } from './components/ConnectorPanel';
 import { HostBadge } from './components/HostBadge';
+import { HostDiagnostics } from './components/HostDiagnostics';
 import { MockDocumentPanel } from './components/MockDocumentPanel';
 import { useProviderSettings } from './hooks';
 
@@ -35,7 +36,9 @@ export function resolveActiveConnector(store: ProviderConfigStore, registry: Pro
 
 export function App({ adapter, hostInfo, store, conversations, registry = defaultRegistry, fetchImpl }: AppProps) {
   const settings = useProviderSettings(store);
-  const [view, setView] = useState<'chat' | 'connectors'>(() => (settings.providers.length === 0 ? 'connectors' : 'chat'));
+  const [view, setView] = useState<'chat' | 'connectors' | 'diagnostics'>(() =>
+    settings.providers.length === 0 ? 'connectors' : 'chat',
+  );
 
   const controller = useMemo(() => {
     const assistant = new DocumentAssistant(adapter, () => resolveActiveConnector(store, registry, fetchImpl)?.provider);
@@ -92,6 +95,16 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
         <HostBadge info={hostInfo} />
         <button
           type="button"
+          className={`btn ghost icon ${view === 'diagnostics' ? 'on' : ''}`}
+          aria-label="宿主诊断"
+          aria-pressed={view === 'diagnostics'}
+          title="宿主诊断"
+          onClick={() => setView(view === 'diagnostics' ? 'chat' : 'diagnostics')}
+        >
+          ⓘ
+        </button>
+        <button
+          type="button"
           className={`btn ghost icon ${view === 'connectors' ? 'on' : ''}`}
           aria-label="连接器"
           title="模型连接器"
@@ -104,6 +117,14 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
       <main className="content">
         {view === 'connectors' ? (
           <ConnectorPanel store={store} settings={settings} fetchImpl={fetchImpl} onClose={() => setView('chat')} />
+        ) : view === 'diagnostics' ? (
+          <HostDiagnostics
+            hostInfo={hostInfo}
+            adapter={adapter}
+            settings={settings}
+            fetchImpl={fetchImpl}
+            onClose={() => setView('chat')}
+          />
         ) : (
           <ChatPanel controller={controller} hasConnector={!!active} onOpenConnectors={() => setView('connectors')} />
         )}

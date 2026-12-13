@@ -277,6 +277,31 @@ input[type='checkbox'], input[type='radio'] { width: auto; }
 .revision-meta { font-size: 11px; }
 .revision-body { font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
 
+/* ---------- host diagnostics ---------- */
+.diag-panel { gap: 8px; min-width: 0; }
+.diag-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 6px; background: var(--bg); min-width: 0; }
+.diag-section-title { font-size: 12px; font-weight: 600; color: var(--text); }
+.diag-kv { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 5px 8px; margin: 0; align-items: start; }
+.diag-kv dt { color: var(--muted); font-size: 12px; }
+.diag-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.diag-pill { display: inline-flex; align-items: center; font-size: 11px; padding: 1px 6px; border-radius: 999px; white-space: nowrap; font-weight: 500; }
+.diag-pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.diag-pill.warn { color: var(--warn); background: color-mix(in srgb, #f0a020 16%, transparent); }
+.diag-pill.error { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.diag-pill.neutral { color: var(--muted); background: var(--surface); border: 1px solid var(--border); }
+.diag-alert { font-size: 12px; padding: 6px 8px; border-radius: 6px; line-height: 1.45; overflow-wrap: anywhere; }
+.diag-alert.warn { color: var(--warn); background: color-mix(in srgb, #f0a020 14%, transparent); border: 1px solid color-mix(in srgb, #f0a020 35%, transparent); }
+.diag-matrix { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.diag-matrix-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px; min-width: 0; }
+.diag-matrix-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.diag-caps { display: flex; flex-wrap: wrap; gap: 4px; }
+.diag-cap { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); white-space: nowrap; }
+.diag-cap.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, var(--border)); }
+.diag-cap.off { color: var(--muted); opacity: .75; }
+.diag-proxy-meta { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.diag-url { background: var(--surface); border: 1px solid var(--border); padding: 1px 6px; border-radius: 4px; overflow-wrap: anywhere; word-break: break-all; }
+.test-result.warn-box { color: var(--warn); background: color-mix(in srgb, #f0a020 14%, transparent); }
+
 /* Typical Word task pane width (~380px): tighten the top bar, collapse the host badge to its dot. */
 @media (max-width: 400px) {
   .topbar { gap: 4px; padding: 6px; }

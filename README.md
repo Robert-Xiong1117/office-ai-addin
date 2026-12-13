@@ -53,6 +53,7 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │       │   ├── Markdown.tsx         # 用 React 元素渲染 AST（无 innerHTML），代码块一键复制
 │       │   ├── ConnectorPanel.tsx   # 连接器卡片列表 + 本地代理设置
 │       │   ├── ConnectorEditor.tsx  # 新增/编辑表单、拉取模型（可筛选）、测试连接
+│       │   ├── HostDiagnostics.tsx  # 宿主诊断面板：运行时、HTTPS/混合内容、WordApi 1.3~1.5 矩阵、代理 /health 检测与脱敏复制
 │       │   └── HostBadge / MockDocumentPanel
 │       ├── hooks.ts           #   store 订阅、剪贴板（含 WebView 兜底）
 │       ├── preferences.ts     #   界面偏好（修订开关、上下文预算）安全持久化，localStorage 异常时降级为内存
@@ -62,9 +63,12 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │   ├── proxy.ts               # 本地 CORS 代理（仅 Node 内置模块，node 直接运行 TS）
 │   └── devCerts.ts            # 共享的 HTTPS 开发证书查找/检查（缺失时回退 HTTP）
 ├── scripts/
-│   ├── doctor.ts              # npm run doctor：只读环境体检
+│   ├── doctor.ts              # npm run doctor：只读环境体检（证书有效期/剩余天数、清单完整性、一键修复命令）
+│   ├── word-launch.ts         # npm run word:start：一键 HTTPS 联调（证书校验 → 清单 → sideload:mac → Vite + HTTPS 代理 → 就绪探测）
 │   ├── sideload-mac.ts        # npm run sideload:mac / unsideload:mac
-│   └── manifest.ts            # manifest.xml 离线检查（URL、图标存在与 PNG 尺寸）
+│   └── manifest.ts            # manifest.xml 离线检查（SourceLocation、IconUrl、HTTPS 一致性与 PNG 尺寸）
+├── docs/
+│   └── word-sideload-checklist.md # Word for Mac 真机侧载与 HTTPS 实测验收清单
 └── tests/                     # Vitest 单元测试与 UI 冒烟测试
 ```
 
@@ -195,7 +199,8 @@ PROXY_HTTPS=1 npm run proxy   # 复用 ~/.office-addin-dev-certs，监听 https:
 | `npm test` | 运行全部 Vitest 测试 |
 | `npm run build` | 类型检查 + 生产构建到 `dist/` |
 | `npm run preview` | 本地预览生产构建 |
-| `npm run doctor` | **只读**环境体检：Node、HTTPS 证书（存在/有效期/钥匙串 CA）、Word、`wef` 目录、`manifest.xml` 与图标、端口 3000/8787，并给出下一步 |
+| `npm run doctor` | **只读**环境体检：Node、HTTPS 证书（存在/有效期与剩余天数/钥匙串 CA）、Word、`wef` 目录、`manifest.xml` 路径与 HTTPS 一致性、端口 3000/8787 及一键修复命令 |
+| `npm run word:start` | **一键联调**：校验 HTTPS 证书（缺失快失败不降级）→ 校验清单 → `sideload:mac` → 并行启动 Vite HTTPS + `PROXY_HTTPS=1` 代理 → 就绪探测（支持 `--dry-run` / `--no-sideload` / `--http-only`） |
 | `npm run certs` | 安装 Office 加载项本地 HTTPS 开发证书（会弹系统授权，需手动运行） |
 | `npm run validate:manifest` | 用官方工具校验 `manifest.xml` |
 | `npm run sideload:mac` / `unsideload:mac` | 把清单写入 / 移出 Word for Mac 的 `wef` 目录（只动 `office-ai-addin.manifest.xml`） |
@@ -217,15 +222,16 @@ Office 要求加载项通过**受信任的 HTTPS** 提供。`vite.config.ts` 与
 
 ### macOS（Word for Mac）实测步骤
 
+> 完整图文/逐项验收步骤见 **[docs/word-sideload-checklist.md](docs/word-sideload-checklist.md)**（含首次证书信任、一键联调、任务窗格内「宿主诊断」自检与常见问题排查）。
+
 ```bash
 npm run doctor                     # 0. 只读体检：看缺什么（不写文件、不弹窗、不启动 Word）
 npx office-addin-dev-certs install # 1. 仅首次：生成并信任证书（会弹钥匙串/管理员授权，需本人确认）
-npm run dev                        # 2. https://localhost:3000（终端会打印 "HTTPS dev server using certs …"）
-npm run sideload:mac               # 3. 写入 ~/Library/Containers/com.microsoft.Word/Data/Documents/wef/office-ai-addin.manifest.xml
+npm run word:start                 # 2. 一键：校验清单 → sideload:mac → 并行启动 HTTPS 前端(3000) + HTTPS 代理(8787) 并等待就绪
 ```
+（也可用 `npm run word:start -- --dry-run` 预览执行计划，或分步执行 `npm run dev` + `npm run sideload:mac` + `PROXY_HTTPS=1 npm run proxy`。）
 4. **重启 Word** → 打开任意文档 → “开始”选项卡的 **AI 助手** 按钮（或“插入 → 加载项 → 我的加载项”）。
-5. 需要经本地代理访问不支持 CORS 的服务商时，另开终端 `PROXY_HTTPS=1 npm run proxy`，并在面板中把代理地址设为
-   `https://localhost:8787`（Word for Mac 的 WebView 会拦截 https 页面访问 http 代理）。
+5. 首次进入建议点击侧边栏顶栏 **「ⓘ 宿主诊断」**，确认宿主类型（`Word`）、HTTPS 协议、`WordApi 1.3 / 1.4 / 1.5` 能力矩阵以及 `https://localhost:8787/health` 代理连通状态（Word for Mac 的 WebView 会拦截 https 页面访问 http 代理）。
 
 `sideload:mac` 的安全约定：只写一个独立文件名 `office-ai-addin.manifest.xml`；同名文件若属于其他加载项（`<Id>` 不同）则拒绝覆盖；
 `unsideload:mac` 只删除这一文件且校验 `<Id>`；从不改动 `wef` 中的其他清单，也不启动/关闭 Word。
