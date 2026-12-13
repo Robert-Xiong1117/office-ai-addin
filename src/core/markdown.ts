@@ -187,7 +187,9 @@ export function parseMarkdown(src: string): Block[] {
   return parseBlocks(lines);
 }
 
-function parseBlocks(lines: string[]): Block[] {
+function parseBlocks(lines: string[], depth = 0): Block[] {
+  // Model output is untrusted: deeply nested quotes/lists must not exhaust the stack.
+  if (depth >= 64) return [{ type: 'paragraph', children: [{ type: 'text', text: lines.join('\n') }] }];
   const blocks: Block[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -238,7 +240,7 @@ function parseBlocks(lines: string[]): Block[] {
         inner.push(m ? m[1] : lines[i]);
         i++;
       }
-      blocks.push({ type: 'blockquote', children: parseBlocks(inner) });
+      blocks.push({ type: 'blockquote', children: parseBlocks(inner, depth + 1) });
       continue;
     }
 
@@ -276,7 +278,7 @@ function parseBlocks(lines: string[]): Block[] {
         }
         break;
       }
-      blocks.push({ type: 'list', ordered, start: ordered ? parseInt(li[2], 10) : 1, items: items.map((it) => parseBlocks(it)) });
+      blocks.push({ type: 'list', ordered, start: ordered ? parseInt(li[2], 10) : 1, items: items.map((it) => parseBlocks(it, depth + 1)) });
       continue;
     }
 

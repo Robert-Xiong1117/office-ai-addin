@@ -178,13 +178,6 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-function describeFetchError(e: unknown): string {
-  const err = e as { message?: string; cause?: { code?: string; message?: string } };
-  const code = err?.cause?.code;
-  const msg = err?.cause?.message || err?.message || String(e);
-  return code ? `${code}: ${msg}` : msg;
-}
-
 export function createProxyHandler(options: ProxyOptions = {}) {
   const allowedOrigins = options.allowedOrigins?.length ? options.allowedOrigins : DEFAULT_ALLOWED_ORIGINS;
   const allowedHosts = options.allowedHosts ?? [];
@@ -198,9 +191,16 @@ export function createProxyHandler(options: ProxyOptions = {}) {
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
     const method = (req.method ?? 'GET').toUpperCase();
     const path = new URL(req.url ?? '/', 'http://proxy.local').pathname;
+    let requestHost: URL;
+    try { requestHost = new URL(`http://${req.headers.host ?? ''}`); }
+    catch { sendError(res, 403, 'host_not_allowed', 'invalid proxy Host'); return; }
+    if (!isLoopbackHost(requestHost.hostname)) {
+      sendError(res, 403, 'host_not_allowed', 'proxy Host must be loopback');
+      return;
+    }
 
     if (!originAllowed(origin, allowedOrigins)) {
-      log?.(`[proxy] ${method} ${path} → 403 origin not allowed (${origin})`);
+      log?.(`[proxy] ${method} → 403 origin not allowed`);
       sendError(res, 403, 'origin_not_allowed', `Origin ${origin} is not allowed. Set PROXY_ALLOWED_ORIGINS to permit it.`);
       return;
     }
@@ -277,7 +277,8 @@ export function createProxyHandler(options: ProxyOptions = {}) {
         headers: filterRequestHeaders(req.headers),
         body: body && body.length ? new Uint8Array(body) : undefined,
         signal: ctrl.signal,
-        redirect: 'follow',
+        // Redirects can bypass the target allow-list and leak vendor-specific keys.
+        redirect: 'error',
       });
     } catch (e) {
       clearTimeout(timer);
@@ -290,7 +291,8 @@ export function createProxyHandler(options: ProxyOptions = {}) {
         sendError(res, 504, 'upstream_timeout', `upstream did not respond within ${timeoutMs} ms`);
         return;
       }
-      const msg = describeFetchError(e);
+      // Fetch errors can contain full URLs or credentials supplied by an upstream.
+      const msg = 'upstream connection failed (redirects are disabled)';
       log?.(`[proxy] ${method} ${redactUrl(target)} → 502 ${msg}`);
       sendError(res, 502, 'upstream_unreachable', `cannot reach ${target.host}: ${msg}`);
       return;

@@ -96,9 +96,9 @@ export class ConversationStore {
   }
 
   private load(): ConversationState {
-    const raw = this.storage.getItem(CONVERSATIONS_KEY);
-    if (!raw) return { conversations: [], activeId: null };
     try {
+      const raw = this.storage.getItem(CONVERSATIONS_KEY);
+      if (!raw) return { conversations: [], activeId: null };
       const parsed = JSON.parse(raw) as Partial<ConversationState>;
       const conversations = (Array.isArray(parsed.conversations) ? parsed.conversations : [])
         .filter((c): c is Conversation => !!c && typeof c.id === 'string' && Array.isArray(c.messages))
@@ -107,7 +107,10 @@ export class ConversationStore {
           title: typeof c.title === 'string' && c.title ? c.title : DEFAULT_TITLE,
           // A turn still "streaming" after a reload was interrupted.
           messages: c.messages
-            .filter((m) => m && typeof m.id === 'string' && (m.role === 'user' || m.role === 'assistant'))
+            .filter((m) => m && typeof m.id === 'string' && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant')
+              && ['prompt', 'actionId', 'error', 'connectorId', 'connectorName', 'model', 'status', 'suggestedApply'].every((k) => m[k as keyof ChatTurn] === undefined || typeof m[k as keyof ChatTurn] === 'string')
+              && (m.attachments === undefined || (Array.isArray(m.attachments) && m.attachments.every((a) => a && typeof a.id === 'string' && typeof a.text === 'string' && typeof a.chars === 'number'
+                && (a.kind === 'selection' || a.kind === 'document') && (a.before === undefined || typeof a.before === 'string') && (a.after === undefined || typeof a.after === 'string')))))
             .map((m) => (m.status === 'streaming' ? { ...m, status: 'aborted' as const } : m)),
         }));
       const activeId = conversations.some((c) => c.id === parsed.activeId) ? parsed.activeId! : (conversations[0]?.id ?? null);
@@ -241,7 +244,7 @@ export class ConversationStore {
 
   clearAll(): void {
     this.state = { conversations: [], activeId: null };
-    this.storage.removeItem(CONVERSATIONS_KEY);
+    try { this.storage.removeItem(CONVERSATIONS_KEY); } catch { /* in-memory clear still works */ }
     this.emit(false);
   }
 }

@@ -115,6 +115,10 @@ export function parseModelList(kind: ProviderKind, json: any): ModelInfo[] {
     }
   };
   if (!json || typeof json !== 'object') return out;
+  const list = kind === 'openai-compatible' && Array.isArray(json) ? json
+    : kind === 'anthropic' ? json.data
+    : kind === 'openai-compatible' ? (json.data ?? json.models) : json.models;
+  if (!Array.isArray(list)) throw new Error('模型列表结构无效');
   switch (kind) {
     case 'anthropic':
       for (const m of json.data ?? []) push(m?.id, m?.display_name);
@@ -281,10 +285,16 @@ async function timedFetch(config: ProviderConfig, url: string, init: RequestInit
   }, opts.timeoutMs ?? 15000);
   const onAbort = () => ctrl.abort();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
+  if (opts.signal?.aborted) ctrl.abort();
   const started = Date.now();
   try {
     const res = await fetchImpl(url, { ...init, signal: ctrl.signal });
-    return { ok: true, res, latencyMs: Date.now() - started };
+    // Probes include the response body in their deadline, not just headers.
+    const text = await res.text();
+    const buffered = new Response(res.status === 204 || res.status === 205 || res.status === 304 ? null : text, {
+      status: res.status, statusText: res.statusText, headers: res.headers,
+    });
+    return { ok: true, res: buffered, latencyMs: Date.now() - started };
   } catch (e) {
     const latencyMs = Date.now() - started;
     if (!timedOut && opts.signal?.aborted && isAbortError(e)) {
@@ -306,10 +316,14 @@ export async function fetchModels(config: ProviderConfig, opts: ProbeOptions = {
   if (!r.ok) return r;
   if (!r.res.ok) return failureFromResponse(r.res, config, r.latencyMs);
   const json = await r.res.json().catch(() => undefined);
-  if (json === undefined) {
+  if (!json || typeof json !== 'object') {
     return { ok: false, kind: 'bad_request', latencyMs: r.latencyMs, message: '模型列表不是有效的 JSON（Base URL 可能不正确）' };
   }
-  return { ok: true, models: parseModelList(config.kind, json), latencyMs: r.latencyMs };
+  try {
+    return { ok: true, models: parseModelList(config.kind, json), latencyMs: r.latencyMs };
+  } catch {
+    return { ok: false, kind: 'bad_request', latencyMs: r.latencyMs, message: '模型列表结构无效（需要模型数组）' };
+  }
 }
 
 /** Minimal 1-token chat call, used when a gateway does not implement `GET /models`. */

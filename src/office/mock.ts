@@ -1,4 +1,5 @@
 import {
+  normalizeNewlines,
   truncateEnd,
   truncateStart,
   type DocumentCapabilities,
@@ -70,6 +71,7 @@ export class MockDocumentAdapter implements OfficeDocumentAdapter {
       selectionEnd: Math.min(this.state.selectionEnd, len),
     };
     this.emitChange();
+    for (const l of this.selectionListeners) l();
   }
 
   select(start: number, end: number): void {
@@ -121,6 +123,7 @@ export class MockDocumentAdapter implements OfficeDocumentAdapter {
     const end = selectionStart + newText.length;
     this.state = { ...this.state, text: updated, selectionStart: end, selectionEnd: end };
     this.emitChange();
+    for (const l of this.selectionListeners) l();
   }
 
   async insertAfterSelection(newText: string): Promise<void> {
@@ -128,11 +131,12 @@ export class MockDocumentAdapter implements OfficeDocumentAdapter {
     const { text, selectionEnd } = this.state;
     let paraEnd = text.indexOf('\n', selectionEnd);
     if (paraEnd < 0) paraEnd = text.length;
-    const insertion = `\n${newText}`;
+    const insertion = `\n${normalizeNewlines(newText)}`;
     const updated = text.slice(0, paraEnd) + insertion + text.slice(paraEnd);
     const caret = paraEnd + insertion.length;
     this.state = { ...this.state, text: updated, selectionStart: caret, selectionEnd: caret };
     this.emitChange();
+    for (const l of this.selectionListeners) l();
   }
 
   async addComment(comment: string): Promise<void> {

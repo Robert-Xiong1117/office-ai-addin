@@ -127,6 +127,7 @@ export function unsideload(opts: { wefDir: string; manifestPath?: string; dryRun
   const target = join(opts.wefDir, SIDELOAD_FILE_NAME);
   if (!existsSync(target)) return { ok: true, action: 'absent', target, message: `未侧载（${target} 不存在），无需移除。` };
   const ours = opts.manifestPath && existsSync(opts.manifestPath) ? parseManifest(readFileSync(opts.manifestPath, 'utf8')).id : undefined;
+  if (!ours) return { ok: false, action: 'refused', target, message: '无法验证本项目清单的 <Id>，未删除任何侧载文件。' };
   const theirs = parseManifest(readFileSync(target, 'utf8')).id;
   if (ours && theirs?.toLowerCase() !== ours.toLowerCase()) {
     return { ok: false, action: 'refused', target, message: `${target} 的 <Id> 与本项目清单不同，未删除。` };

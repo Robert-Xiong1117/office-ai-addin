@@ -83,6 +83,7 @@ function ConnectorCard({
   const [modelMsg, setModelMsg] = useState<string | null>(null);
   const enabled = isEnabled(config);
   const proxy = config.connectionMode === 'proxy';
+  const preset = findPreset(config.presetId);
   const probe = () => ({ fetchImpl: fetchForConnector(config, proxyUrl, fetchImpl) });
 
   const runTest = async () => {
@@ -129,7 +130,7 @@ function ConnectorCard({
         </label>
       </header>
       <div className="card-meta muted">
-        {findPreset(config.presetId)?.label ?? PROVIDER_KIND_LABELS[config.kind]} · <span className="mono">{config.model || '未设置模型'}</span>
+        {preset?.kind === config.kind ? preset.label : PROVIDER_KIND_LABELS[config.kind]} · <span className="mono">{config.model || '未设置模型'}</span>
         {config.apiKey ? ` · ${maskKey(config.apiKey)}` : ''}
       </div>
       <div className={`card-status ${status.state}`} data-testid="connector-status">

@@ -96,12 +96,17 @@ export class ProviderConfigStore {
   }
 
   private load(): ProviderSettings {
-    const raw = this.storage.getItem(STORAGE_KEY);
-    if (!raw) return emptySettings();
     try {
+      const raw = this.storage.getItem(STORAGE_KEY);
+      if (!raw) return emptySettings();
       const parsed = JSON.parse(raw) as Partial<ProviderSettings>;
       const providers = Array.isArray(parsed.providers)
-        ? parsed.providers.filter((p): p is ProviderConfig => !!p && typeof p.id === 'string' && VALID_KINDS.includes(p.kind))
+        ? parsed.providers.filter((p): p is ProviderConfig => !!p && typeof p.id === 'string' && VALID_KINDS.includes(p.kind)
+          && ['name', 'baseUrl', 'apiKey', 'model'].every((key) => typeof p[key as keyof ProviderConfig] === 'string')
+          && (p.systemPrompt === undefined || typeof p.systemPrompt === 'string')
+          && (p.temperature === undefined || typeof p.temperature === 'number')
+          && (p.maxTokens === undefined || typeof p.maxTokens === 'number')
+          && (p.models === undefined || (Array.isArray(p.models) && p.models.every((m: unknown) => typeof m === 'string'))))
         : [];
       const activeId = providers.some((p) => p.id === parsed.activeId && isEnabled(p))
         ? parsed.activeId!
@@ -109,7 +114,12 @@ export class ProviderConfigStore {
       const proxyUrl = typeof parsed.proxyUrl === 'string' && /^https?:\/\//i.test(parsed.proxyUrl) ? parsed.proxyUrl : DEFAULT_PROXY_URL;
       const statuses: Record<string, ConnectorStatus> = {};
       if (parsed.statuses && typeof parsed.statuses === 'object') {
-        for (const p of providers) if (parsed.statuses[p.id]) statuses[p.id] = parsed.statuses[p.id];
+        for (const p of providers) {
+          const s = parsed.statuses[p.id];
+          if (s && ['ok', 'error', 'untested'].includes(s.state)
+            && (s.message === undefined || typeof s.message === 'string')
+            && (s.latencyMs === undefined || typeof s.latencyMs === 'number')) statuses[p.id] = s;
+        }
       }
       return { version: 1, providers, activeId, proxyUrl, statuses };
     } catch {
@@ -118,7 +128,8 @@ export class ProviderConfigStore {
   }
 
   private persist() {
-    this.storage.setItem(STORAGE_KEY, JSON.stringify(this.settings));
+    try { this.storage.setItem(STORAGE_KEY, JSON.stringify(this.settings)); }
+    catch { /* Preserve usable in-memory settings when storage is unavailable/full. */ }
     const snapshot = this.getSettings();
     for (const l of this.listeners) l(snapshot);
   }
@@ -238,7 +249,7 @@ export class ProviderConfigStore {
 
   clear(): void {
     this.settings = emptySettings();
-    this.storage.removeItem(STORAGE_KEY);
+    try { this.storage.removeItem(STORAGE_KEY); } catch { /* in-memory clear still works */ }
     for (const l of this.listeners) l(this.getSettings());
   }
 }

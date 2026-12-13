@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { validateProviderConfig } from '../../providers/configStore';
 import { ERROR_KIND_LABELS, fetchModels, testConnection, type ModelInfo, type TestConnectionResult } from '../../providers/connectivity';
 import { PROVIDER_KIND_LABELS, PROVIDER_PRESETS, findPreset } from '../../providers/presets';
@@ -134,27 +134,37 @@ export function ConnectorEditor({ initial, proxyUrl, fetchImpl, onSave, onCancel
   const [test, setTest] = useState<TestConnectionResult | null>(null);
   const [fetched, setFetched] = useState<ModelInfo[] | null>(null);
   const preset = findPreset(draft.presetId);
+  const revision = useRef(0);
 
-  const set = <K extends keyof ConnectorDraft>(k: K, v: ConnectorDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  const set = <K extends keyof ConnectorDraft>(k: K, v: ConnectorDraft[K]) => {
+    revision.current++;
+    setTest(null);
+    if (['baseUrl', 'apiKey', 'kind', 'connectionMode'].includes(k)) setFetched(null);
+    setDraft((d) => ({ ...d, [k]: v, ...(k === 'kind' && findPreset(d.presetId)?.kind !== v ? { presetId: undefined } : {}) }));
+  };
 
   const candidate = () => ({ ...configFromDraft(draft), id: draft.id ?? 'draft' }) as ProviderConfig;
   const probeFetch = () => fetchForConnector(draft, proxyUrl, fetchImpl);
 
   const runTest = async () => {
+    const startedRevision = revision.current;
     setTesting('test');
     setTest(null);
     try {
-      setTest(await testConnection(candidate(), { fetchImpl: probeFetch() }));
+      const result = await testConnection(candidate(), { fetchImpl: probeFetch() });
+      if (revision.current === startedRevision) setTest(result);
     } finally {
       setTesting(null);
     }
   };
 
   const loadModels = async () => {
+    const startedRevision = revision.current;
     setTesting('models');
     setTest(null);
     try {
       const r = await fetchModels(candidate(), { fetchImpl: probeFetch() });
+      if (revision.current !== startedRevision) return;
       if (r.ok) {
         setFetched(r.models);
         set('models', r.models.map((m) => m.id));
@@ -195,6 +205,7 @@ export function ConnectorEditor({ initial, proxyUrl, fetchImpl, onSave, onCancel
             aria-label="预设"
             value={draft.presetId}
             onChange={(e) => {
+              revision.current++;
               setDraft({ ...draftFromPreset(e.target.value), apiKey: draft.apiKey });
               setFetched(null);
               setTest(null);

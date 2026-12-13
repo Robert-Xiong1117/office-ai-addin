@@ -157,6 +157,7 @@ PROXY_HTTPS=1 npm run proxy   # 复用 ~/.office-addin-dev-certs，监听 https:
 
 - **仅监听回环地址**，局域网无法访问；不在白名单中的浏览器来源返回 403（防止任意网页把它当作跳板）。
 - **仅转发 `http:` / `https:` 目标**，拒绝 `file:`、`data:` 等协议、带用户名密码的 URL，以及指向代理自身的循环请求；请求体上限 20 MB。
+- 请求的 `Host` 必须为 loopback；不自动跟随上游重定向，避免绕过主机白名单或将鉴权头转发到其他服务。遇到重定向请将连接器 Base URL 改为最终 API 地址。
 - **日志只记录方法、目标的 origin + path、状态码与耗时**：不记录请求头、请求体和查询串，API Key 永不落日志（测试中有断言）。
 - 不转发 `Cookie` / `Origin` / `Referer` / `Sec-*` 等浏览器头，不回传上游的 `Set-Cookie`，CORS 头由代理自行设置；支持 Chrome/Edge 的 Private Network Access 预检。
 - **取消传播**：浏览器中点“停止生成”或断开连接时，代理立即中止上游请求；上游无响应头超过 60 秒返回 504。代理自身产生的错误带 `x-proxy-error` 头，前端据此区分“代理问题”和“服务商返回的错误”。

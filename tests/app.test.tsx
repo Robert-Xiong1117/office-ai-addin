@@ -357,7 +357,8 @@ describe('connector panel', () => {
     fireEvent.change(screen.getByLabelText('温度'), { target: { value: '0.2' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     expect(store.list()[0]).toMatchObject({ kind: 'ollama', model: 'qwen2.5:7b', connectionMode: 'proxy', temperature: 0.2, models: ['llama3.1:latest', 'qwen2.5:7b'] });
-    expect(store.getStatus(store.list()[0].id).state).toBe('ok');
+    // The direct connection result cannot certify the newly selected proxy route.
+    expect(store.getStatus(store.list()[0].id).state).toBe('untested');
 
     fireEvent.click(screen.getByRole('button', { name: '编辑' }));
     expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('Ollama（本地）');

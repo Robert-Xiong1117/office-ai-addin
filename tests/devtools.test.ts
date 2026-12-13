@@ -142,6 +142,18 @@ describe('sideload:mac', () => {
     expect(existsSync(wef())).toBe(false);
   });
 
+  it('refuses removal when the source manifest is absent or invalid', () => {
+    mkdirSync(wef());
+    const target = join(wef(), SIDELOAD_FILE_NAME);
+    writeFileSync(target, foreignXml());
+    const missing = join(tmp, 'missing.xml');
+    expect(unsideload({ wefDir: wef(), manifestPath: missing }).ok).toBe(false);
+    expect(unsideload({ wefDir: wef() }).ok).toBe(false);
+    writeFileSync(missing, '<html/>');
+    expect(unsideload({ wefDir: wef(), manifestPath: missing }).ok).toBe(false);
+    expect(readFileSync(target, 'utf8')).toBe(foreignXml());
+  });
+
   it('unsideload removes only our file and reports duplicates with the same Id', () => {
     mkdirSync(wef());
     writeFileSync(join(wef(), 'other.xml'), foreignXml());

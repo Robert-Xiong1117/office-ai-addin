@@ -19,6 +19,8 @@ export class SSEParser {
     const out: SSEEvent[] = [];
     let idx: number;
     while ((idx = this.buffer.search(/\r\n|\r|\n/)) >= 0) {
+      // A CR at a chunk boundary may be the first half of CRLF.
+      if (this.buffer[idx] === '\r' && idx === this.buffer.length - 1) break;
       const line = this.buffer.slice(0, idx);
       const nlLen = this.buffer.startsWith('\r\n', idx) ? 2 : 1;
       this.buffer = this.buffer.slice(idx + nlLen);
@@ -31,6 +33,7 @@ export class SSEParser {
   /** Flush remaining buffered data at end of stream. */
   end(): SSEEvent[] {
     const out: SSEEvent[] = [];
+    if (this.buffer.endsWith('\r')) this.buffer = this.buffer.slice(0, -1);
     if (this.buffer.length) {
       const ev = this.processLine(this.buffer);
       this.buffer = '';
@@ -91,6 +94,8 @@ export async function* readSSE(
     for (const ev of parser.end()) yield ev;
   } finally {
     signal?.removeEventListener('abort', onAbort);
+    // Protocol DONE/error and consumer break must also release the upstream socket.
+    await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
