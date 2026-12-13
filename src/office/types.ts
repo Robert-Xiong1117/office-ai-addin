@@ -3,6 +3,8 @@
  * every Office.js call lives behind an adapter implementation.
  */
 
+import type { DocumentRevision } from './revisions';
+
 export type HostKind = 'word' | 'excel' | 'powerpoint' | 'mock';
 
 export interface DocumentCapabilities {
@@ -13,6 +15,8 @@ export interface DocumentCapabilities {
   addComment: boolean;
   /** Writes can be recorded as tracked changes (Word: WordApi 1.5 `changeTrackingMode`). */
   trackChanges: boolean;
+  /** Existing revisions can be listed and accepted / rejected one by one (Word: WordApi 1.6). */
+  manageRevisions?: boolean;
 }
 
 /** Options for write-back operations. */
@@ -46,6 +50,18 @@ export interface OfficeDocumentAdapter {
   replaceSelection(text: string, opts?: WriteOptions): Promise<void>;
   insertAfterSelection(text: string, opts?: WriteOptions): Promise<void>;
   addComment(text: string): Promise<void>;
+
+  /**
+   * Optional revision (tracked change) management, available when `capabilities.manageRevisions`
+   * is true. See `src/office/revisions.ts` (`supportsRevisions`, `RevisionsUnsupportedError`).
+   */
+  listRevisions?(): Promise<DocumentRevision[]>;
+  acceptRevision?(id: string): Promise<void>;
+  rejectRevision?(id: string): Promise<void>;
+  /** Accept every pending revision; resolves to the number processed. */
+  acceptAllRevisions?(): Promise<number>;
+  /** Reject every pending revision; resolves to the number processed. */
+  rejectAllRevisions?(): Promise<number>;
 
   /** Optional: notify when the user's selection changes. Returns an unsubscribe fn. */
   onSelectionChanged?(listener: () => void): () => void;

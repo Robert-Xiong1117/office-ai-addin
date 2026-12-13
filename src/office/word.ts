@@ -9,6 +9,14 @@ import {
   type SelectionContext,
   type WriteOptions,
 } from './types';
+import {
+  RevisionsUnsupportedError,
+  wordListRevisions,
+  wordResolveAll,
+  wordResolveRevision,
+  type DocumentRevision,
+  type WordRevisionRunner,
+} from './revisions';
 
 /** Signature of `Word.run`; injectable so the adapter can be unit-tested with a fake context. */
 export type WordRunner = <T>(batch: (context: Word.RequestContext) => Promise<T>) => Promise<T>;
@@ -53,6 +61,7 @@ export class WordDocumentAdapter implements OfficeDocumentAdapter {
       insertAfterSelection: true,
       addComment: supported('WordApi', '1.4'),
       trackChanges: supported('WordApi', '1.5'),
+      manageRevisions: supported('WordApi', '1.6'),
     };
   }
 
@@ -169,6 +178,36 @@ export class WordDocumentAdapter implements OfficeDocumentAdapter {
       range.insertComment(text);
       await ctx.sync();
     });
+  }
+
+  // ---- revision management (WordApi 1.6 TrackedChange API) ----
+
+  private get revisionRunner(): WordRevisionRunner {
+    return this.run as unknown as WordRevisionRunner;
+  }
+
+  private requireRevisions(): Promise<never> | undefined {
+    return this.capabilities.manageRevisions ? undefined : Promise.reject(new RevisionsUnsupportedError('word'));
+  }
+
+  listRevisions(): Promise<DocumentRevision[]> {
+    return this.requireRevisions() ?? wordListRevisions(this.revisionRunner);
+  }
+
+  acceptRevision(id: string): Promise<void> {
+    return this.requireRevisions() ?? wordResolveRevision(this.revisionRunner, id, true);
+  }
+
+  rejectRevision(id: string): Promise<void> {
+    return this.requireRevisions() ?? wordResolveRevision(this.revisionRunner, id, false);
+  }
+
+  acceptAllRevisions(): Promise<number> {
+    return this.requireRevisions() ?? wordResolveAll(this.revisionRunner, true);
+  }
+
+  rejectAllRevisions(): Promise<number> {
+    return this.requireRevisions() ?? wordResolveAll(this.revisionRunner, false);
   }
 
   onSelectionChanged(listener: () => void): () => void {

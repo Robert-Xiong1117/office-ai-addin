@@ -17,9 +17,11 @@ interface Props {
   controller: ChatController;
   hasConnector: boolean;
   onOpenConnectors: () => void;
+  /** Open the Map-Reduce panel (offered when a long document is attached). */
+  onOpenMapReduce?: () => void;
 }
 
-export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props) {
+export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMapReduce }: Props) {
   const { store, assistant } = controller;
   const doc = assistant.document;
   const state = useConversations(store);
@@ -314,7 +316,16 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
         </div>
 
         {longPick && (
-          <LongContentPicker long={longPick} budget={budget} onBudgetChange={setBudget} onPick={pickRange} onCancel={() => setLongPick(null)} />
+          <LongContentPicker long={longPick} budget={budget} onBudgetChange={setBudget} onPick={pickRange} onCancel={() => setLongPick(null)}
+            onMapReduce={
+              onOpenMapReduce && longPick.kind === 'document'
+                ? () => {
+                    setLongPick(null);
+                    onOpenMapReduce();
+                  }
+                : undefined
+            }
+          />
         )}
 
         <div className="writeback-row">

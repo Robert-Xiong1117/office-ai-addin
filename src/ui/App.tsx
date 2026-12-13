@@ -12,7 +12,9 @@ import type { FetchLike } from '../providers/types';
 import { ChatPanel } from './components/ChatPanel';
 import { ConnectorPanel } from './components/ConnectorPanel';
 import { HostBadge } from './components/HostBadge';
+import { MapReducePanel } from './components/MapReducePanel';
 import { MockDocumentPanel } from './components/MockDocumentPanel';
+import { RevisionPanel } from './components/RevisionPanel';
 import { useProviderSettings } from './hooks';
 
 export interface AppProps {
@@ -33,9 +35,23 @@ export function resolveActiveConnector(store: ProviderConfigStore, registry: Pro
   return { config, provider };
 }
 
+type View = 'chat' | 'connectors' | 'mapreduce' | 'revisions';
+
+const TOOL_TABS: Array<{ id: Exclude<View, 'connectors'>; label: string; title: string }> = [
+  { id: 'chat', label: '对话', title: '多轮对话' },
+  { id: 'mapreduce', label: '长文汇总', title: '长文档跨分段 Map-Reduce 汇总' },
+  { id: 'revisions', label: '修订审阅', title: '逐条查看 / 接受 / 拒绝文档修订' },
+];
+
 export function App({ adapter, hostInfo, store, conversations, registry = defaultRegistry, fetchImpl }: AppProps) {
   const settings = useProviderSettings(store);
-  const [view, setView] = useState<'chat' | 'connectors'>(() => (settings.providers.length === 0 ? 'connectors' : 'chat'));
+  const [view, setView] = useState<View>(() => (settings.providers.length === 0 ? 'connectors' : 'chat'));
+  // The Map-Reduce panel stays mounted once opened so a running job survives tab switches.
+  const [mapReduceMounted, setMapReduceMounted] = useState(false);
+  const openView = (v: View) => {
+    if (v === 'mapreduce') setMapReduceMounted(true);
+    setView(v);
+  };
 
   const controller = useMemo(() => {
     const assistant = new DocumentAssistant(adapter, () => resolveActiveConnector(store, registry, fetchImpl)?.provider);
@@ -101,11 +117,34 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
         </button>
       </header>
 
+      {view !== 'connectors' && (
+        <nav className="view-tabs" role="tablist" aria-label="功能视图">
+          {TOOL_TABS.map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={view === t.id} title={t.title} onClick={() => openView(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      )}
+
       <main className="content">
         {view === 'connectors' ? (
           <ConnectorPanel store={store} settings={settings} fetchImpl={fetchImpl} onClose={() => setView('chat')} />
-        ) : (
-          <ChatPanel controller={controller} hasConnector={!!active} onOpenConnectors={() => setView('connectors')} />
+        ) : view === 'chat' ? (
+          <ChatPanel controller={controller} hasConnector={!!active} onOpenConnectors={() => setView('connectors')} onOpenMapReduce={() => openView('mapreduce')} />
+        ) : view === 'revisions' ? (
+          <RevisionPanel adapter={adapter} />
+        ) : null}
+        {mapReduceMounted && (
+          <div className="tool-host" hidden={view !== 'mapreduce'}>
+            <MapReducePanel
+              document={adapter}
+              store={controller.store}
+              resolveConnector={() => resolveActiveConnector(store, registry, fetchImpl)}
+              onOpenChat={() => setView('chat')}
+              onOpenConnectors={() => setView('connectors')}
+            />
+          </div>
         )}
         {adapter instanceof MockDocumentAdapter && <MockDocumentPanel adapter={adapter} />}
       </main>
