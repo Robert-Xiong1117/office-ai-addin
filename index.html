@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="X-UA-Compatible" content="IE=Edge" />
+    <title>Office AI Assistant</title>
+    <link rel="icon" type="image/png" href="/assets/icon-32.png" />
+    <!-- Office.js must be loaded from the official CDN. In a plain browser it loads too,
+         and Office.onReady resolves with host === null, so we fall back to the mock adapter. -->
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/ui/main.tsx"></script>
+  </body>
+</html>

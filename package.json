@@ -1,0 +1,42 @@
+{
+  "name": "office-ai-addin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Multi-model AI assistant Office Add-in (Word first, Excel/PowerPoint ready)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev-server": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 3000",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "certs": "npx --yes office-addin-dev-certs install",
+    "validate:manifest": "npx --yes office-addin-manifest validate manifest.xml",
+    "sideload:word": "npx --yes office-addin-debugging start manifest.xml desktop --app word",
+    "sideload:stop": "npx --yes office-addin-debugging stop manifest.xml"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.12",
+    "@types/office-js": "^1.0.618",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.2.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "config": {
+    "dev_server_port": 3000
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
