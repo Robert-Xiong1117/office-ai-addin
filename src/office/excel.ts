@@ -1,5 +1,7 @@
 import {
+  TrackChangesUnsupportedError,
   UnsupportedOperationError,
+  type WriteOptions,
   truncateEnd,
   type DocumentCapabilities,
   type OfficeDocumentAdapter,
@@ -20,6 +22,7 @@ export class ExcelDocumentAdapter implements OfficeDocumentAdapter {
     replaceSelection: true,
     insertAfterSelection: true,
     addComment: false,
+    trackChanges: false,
   };
 
   getSelectedText(): Promise<string> {
@@ -46,7 +49,8 @@ export class ExcelDocumentAdapter implements OfficeDocumentAdapter {
   }
 
   /** Writes the text into the selected cells (TSV is split into the grid, anchored at top-left). */
-  replaceSelection(text: string): Promise<void> {
+  replaceSelection(text: string, opts: WriteOptions = {}): Promise<void> {
+    if (opts.trackChanges) return Promise.reject(new TrackChangesUnsupportedError('excel'));
     return Excel.run(async (ctx) => {
       const grid = fromTsv(text);
       const target = ctx.workbook
@@ -58,7 +62,8 @@ export class ExcelDocumentAdapter implements OfficeDocumentAdapter {
     });
   }
 
-  insertAfterSelection(text: string): Promise<void> {
+  insertAfterSelection(text: string, opts: WriteOptions = {}): Promise<void> {
+    if (opts.trackChanges) return Promise.reject(new TrackChangesUnsupportedError('excel'));
     return Excel.run(async (ctx) => {
       const grid = fromTsv(text);
       const below = ctx.workbook.getSelectedRange().getLastRow().getOffsetRange(1, 0).getColumn(0);

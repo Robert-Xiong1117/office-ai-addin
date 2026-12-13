@@ -11,6 +11,14 @@ export interface DocumentCapabilities {
   replaceSelection: boolean;
   insertAfterSelection: boolean;
   addComment: boolean;
+  /** Writes can be recorded as tracked changes (Word: WordApi 1.5 `changeTrackingMode`). */
+  trackChanges: boolean;
+}
+
+/** Options for write-back operations. */
+export interface WriteOptions {
+  /** Record the write as a tracked change (revision) instead of a silent edit. */
+  trackChanges?: boolean;
 }
 
 export interface SelectionContext {
@@ -35,8 +43,8 @@ export interface OfficeDocumentAdapter {
   /** Selection plus surrounding text (each side truncated to `maxChars`). */
   getSelectionContext(opts?: ReadOptions): Promise<SelectionContext>;
 
-  replaceSelection(text: string): Promise<void>;
-  insertAfterSelection(text: string): Promise<void>;
+  replaceSelection(text: string, opts?: WriteOptions): Promise<void>;
+  insertAfterSelection(text: string, opts?: WriteOptions): Promise<void>;
   addComment(text: string): Promise<void>;
 
   /** Optional: notify when the user's selection changes. Returns an unsubscribe fn. */
@@ -49,6 +57,25 @@ export class UnsupportedOperationError extends Error {
   constructor(host: HostKind, op: string) {
     super(`Operation "${op}" is not supported in ${host}`);
     this.name = 'UnsupportedOperationError';
+  }
+}
+
+/**
+ * Structured error raised when the user asked for a tracked-changes write but the host cannot
+ * record revisions. Never silently falls back to an untracked write.
+ */
+export class TrackChangesUnsupportedError extends Error {
+  readonly code = 'TRACK_CHANGES_UNSUPPORTED' as const;
+  constructor(
+    readonly host: HostKind,
+    readonly requirement = host === 'word' ? 'WordApi 1.5' : undefined,
+  ) {
+    super(
+      host === 'word'
+        ? '当前 Word 版本不支持修订模式写入（需要 WordApi 1.5）。请升级 Office，或关闭「修订模式写入」后直接写入。'
+        : `当前宿主（${host}）不支持修订模式写入。请关闭「修订模式写入」后直接写入。`,
+    );
+    this.name = 'TrackChangesUnsupportedError';
   }
 }
 

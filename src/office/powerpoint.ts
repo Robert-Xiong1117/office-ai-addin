@@ -1,5 +1,7 @@
 import {
+  TrackChangesUnsupportedError,
   UnsupportedOperationError,
+  type WriteOptions,
   type DocumentCapabilities,
   type OfficeDocumentAdapter,
   type SelectionContext,
@@ -19,6 +21,7 @@ export class PowerPointDocumentAdapter implements OfficeDocumentAdapter {
     replaceSelection: true,
     insertAfterSelection: false,
     addComment: false,
+    trackChanges: false,
   };
 
   getSelectedText(): Promise<string> {
@@ -38,7 +41,8 @@ export class PowerPointDocumentAdapter implements OfficeDocumentAdapter {
     return { before: '', selection: await this.getSelectedText(), after: '' };
   }
 
-  replaceSelection(text: string): Promise<void> {
+  replaceSelection(text: string, opts: WriteOptions = {}): Promise<void> {
+    if (opts.trackChanges) return Promise.reject(new TrackChangesUnsupportedError('powerpoint'));
     return new Promise((resolve, reject) => {
       Office.context.document.setSelectedDataAsync(text, { coercionType: Office.CoercionType.Text }, (res) => {
         if (res.status === Office.AsyncResultStatus.Succeeded) resolve();

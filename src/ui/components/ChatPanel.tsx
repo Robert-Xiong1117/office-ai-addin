@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ChatController } from '../../core/chat';
+import { attachmentFromRange, textForApply, type ChatController, type LongContent } from '../../core/chat';
+import type { RangeChoice } from '../../core/chunking';
 import type { ChatTurn, ContextAttachment } from '../../core/conversations';
 import type { ApplyMode } from '../../office/types';
 import { useConversations } from '../hooks';
+import { useContextBudgetPref, useTrackChangesPref } from '../preferences';
 import { ConversationList } from './ConversationList';
-import { APPLY_LABELS, MessageItem, type ApplyFeedback } from './MessageItem';
+import { LongContentPicker } from './LongContentPicker';
+import { applyLabel, attachmentLabel, MessageItem, type ApplyFeedback, type PreviewState } from './MessageItem';
 
 const LANGUAGES = ['英文', '中文', '日文', '韩文', '法文', '德文', '西班牙文'];
 /** Distance from the bottom (px) within which streaming output keeps the view pinned. */
@@ -32,6 +35,12 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
   const [showHistory, setShowHistory] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [feedback, setFeedback] = useState<Record<string, ApplyFeedback>>({});
+  const [previews, setPreviews] = useState<Record<string, PreviewState>>({});
+  const [longPick, setLongPick] = useState<LongContent | null>(null);
+  const [trackPref, setTrackPref] = useTrackChangesPref();
+  const [budget, setBudget] = useContextBudgetPref();
+  const trackSupported = doc.capabilities.trackChanges;
+  const trackChanges = trackPref && trackSupported;
 
   const listRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
@@ -68,6 +77,7 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
   // Reset transient UI when switching conversations.
   useEffect(() => {
     setConfirmClear(false);
+    setPreviews({});
     stickRef.current = true;
   }, [state.activeId]);
 
@@ -101,25 +111,69 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
 
   const runAction = (id: string) => void guard(() => controller.runAction(id, { targetLanguage: language }));
 
+  // One attachment per kind: re-attaching refreshes the snapshot.
+  const addAttachment = (a: ContextAttachment) => setAttachments((prev) => [...prev.filter((p) => p.kind !== a.kind), a]);
+
   const attach = (kind: 'selection' | 'document') =>
     void guard(async () => {
-      const a = await controller.captureAttachment(kind);
-      // One attachment per kind: re-attaching refreshes the snapshot.
-      setAttachments((prev) => [...prev.filter((p) => p.kind !== kind), a]);
+      setLongPick(null);
+      const prepared = await controller.prepareAttachment(kind, budget);
+      if ('attachment' in prepared) addAttachment(prepared.attachment);
+      else setLongPick(prepared.long);
     });
 
+  const pickRange = (choice: RangeChoice, chosenBudget: number) => {
+    if (!longPick) return;
+    addAttachment(attachmentFromRange({ ...longPick, budget: chosenBudget }, choice));
+    setLongPick(null);
+  };
+
   const onApply = useCallback(
-    async (turn: ChatTurn, mode: ApplyMode) => {
-      setFeedback((f) => ({ ...f, [turn.id]: { kind: 'pending', text: `正在${APPLY_LABELS[mode]}…` } }));
+    async (turn: ChatTurn, mode: ApplyMode, explicitTrack?: boolean) => {
+      const tracked = mode !== 'comment' && (explicitTrack ?? trackChanges);
+      const label = applyLabel(mode, tracked);
+      setFeedback((f) => ({ ...f, [turn.id]: { kind: 'pending', text: `正在${label}…` } }));
       try {
-        await controller.apply(turn, mode);
-        setFeedback((f) => ({ ...f, [turn.id]: { kind: 'ok', text: `✓ 已${APPLY_LABELS[mode]}` } }));
+        await controller.apply(turn, mode, { trackChanges: tracked });
+        setFeedback((f) => ({ ...f, [turn.id]: { kind: 'ok', text: `✓ 已${label}` } }));
+        if (explicitTrack !== undefined) setPreviews(({ [turn.id]: _closed, ...rest }) => rest);
       } catch (e) {
-        setFeedback((f) => ({ ...f, [turn.id]: { kind: 'error', text: `${APPLY_LABELS[mode]}失败：${(e as Error).message}` } }));
+        setFeedback((f) => ({ ...f, [turn.id]: { kind: 'error', text: `${label}失败：${(e as Error).message}` } }));
       }
     },
-    [controller],
+    [controller, trackChanges],
   );
+
+  // Selection snapshot attached to the user turn that produced each assistant turn (diff fallback).
+  const snapshots = new Map<string, string>();
+  let lastSelection: string | undefined;
+  for (const m of messages) {
+    if (m.role === 'user') lastSelection = m.attachments?.find((a) => a.kind === 'selection')?.text;
+    else if (lastSelection) snapshots.set(m.id, lastSelection);
+  }
+  const snapshotsRef = useRef(snapshots);
+  snapshotsRef.current = snapshots;
+
+  const onPreview = useCallback(
+    async (turn: ChatTurn) => {
+      let current = '';
+      try {
+        current = await doc.getSelectedText();
+      } catch {
+        /* treat as no selection */
+      }
+      const snapshot = snapshotsRef.current.get(turn.id);
+      const preview: PreviewState = current.trim()
+        ? { original: current, source: 'selection', suggested: textForApply(turn) }
+        : snapshot
+          ? { original: snapshot, source: 'snapshot', suggested: textForApply(turn) }
+          : { original: '', source: 'empty', suggested: textForApply(turn) };
+      setPreviews((p) => ({ ...p, [turn.id]: preview }));
+    },
+    [doc],
+  );
+
+  const onClosePreview = useCallback((turn: ChatTurn) => setPreviews(({ [turn.id]: _closed, ...rest }) => rest), []);
 
   const onRegenerate = useCallback(
     (turn: ChatTurn) => {
@@ -168,6 +222,7 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
               if (active) store.clearMessages(active.id);
               setConfirmClear(false);
               setFeedback({});
+              setPreviews({});
             }}
           >
             确认清空
@@ -208,7 +263,12 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
                 busy={busy}
                 capabilities={caps}
                 feedback={feedback[m.id]}
+                trackChanges={trackChanges}
+                trackChangesPreferred={trackPref}
+                preview={previews[m.id]}
                 onApply={onApply}
+                onPreview={onPreview}
+                onClosePreview={onClosePreview}
                 onRegenerate={onRegenerate}
                 onStop={onStop}
               />
@@ -243,14 +303,33 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
           {attachments.map((a) => {
             const label = a.kind === 'selection' ? '选区' : '全文';
             return (
-              <span key={a.id} className="attach-chip" data-testid="pending-attachment">
-                {label} · {a.chars} 字{a.truncated ? '（已截断）' : ''}
+              <span key={a.id} className="attach-chip" data-testid="pending-attachment" title={a.tokens ? `≈${a.tokens} tokens` : undefined}>
+                {attachmentLabel(a)}
                 <button type="button" aria-label={`移除附件 ${label}`} onClick={() => setAttachments((prev) => prev.filter((p) => p.id !== a.id))}>
                   ×
                 </button>
               </span>
             );
           })}
+        </div>
+
+        {longPick && (
+          <LongContentPicker long={longPick} budget={budget} onBudgetChange={setBudget} onPick={pickRange} onCancel={() => setLongPick(null)} />
+        )}
+
+        <div className="writeback-row">
+          <label
+            className={`switch-chip ${trackSupported ? '' : 'disabled'}`}
+            title={
+              trackSupported
+                ? '开启后，「替换选区 / 插入后方」将以修订（Track Changes）方式写入，可在 Word 中逐条接受或拒绝'
+                : '当前宿主不支持修订模式写入（需要 Word 且 WordApi 1.5）'
+            }
+          >
+            <input type="checkbox" role="switch" aria-label="修订模式写入" checked={trackChanges} disabled={!trackSupported} onChange={(e) => setTrackPref(e.target.checked)} />
+            修订模式写入
+            {!trackSupported && <span className="muted">（不支持）</span>}
+          </label>
         </div>
 
         {notice && (

@@ -1,10 +1,11 @@
-import type { ApplyMode } from '../office/types';
+import type { ApplyMode, WriteOptions } from '../office/types';
 import { describeStreamError } from '../providers/connectivity';
 import { newProviderId } from '../providers/configStore';
 import type { AIProvider, ChatMessage, ProviderConfig, TokenUsage } from '../providers/types';
 import type { ActionParams } from './actions';
 import { AssistantError, type DocumentAssistant } from './assistant';
 import type { ChatTurn, ContextAttachment, ConversationStore } from './conversations';
+import { chunkText, DEFAULT_CONTEXT_BUDGET, describeRange, estimateTokens, exceedsBudget, selectRange, type RangeChoice, type TextChunk } from './chunking';
 import { markdownToPlainText } from './markdown';
 import { cleanModelOutput, DEFAULT_SYSTEM_PROMPT, renderContext, type DocumentContext } from './prompt';
 
@@ -26,6 +27,40 @@ export interface ChatControllerOptions {
   historyAttachmentChars?: number;
   /** Max characters captured for a full-document attachment. */
   maxDocumentChars?: number;
+  /** Hard cap when reading a long document for chunked attachment (default 2,000,000). */
+  maxDocumentReadChars?: number;
+}
+
+/** A selection / document too long for one request: the user picks a chunk or a head+tail window. */
+export interface LongContent {
+  kind: 'selection' | 'document';
+  text: string;
+  chars: number;
+  tokens: number;
+  budget: number;
+  chunks: TextChunk[];
+  /** The document read hit `maxDocumentReadChars`. */
+  truncated?: boolean;
+}
+
+export type PreparedAttachment = { attachment: ContextAttachment } | { long: LongContent };
+
+/** Build the attachment for one part of a long text. */
+export function attachmentFromRange(long: LongContent, choice: RangeChoice): ContextAttachment {
+  const { text, range } = selectRange(long.text, choice, long.budget);
+  return { id: newProviderId(), kind: long.kind, text, chars: text.length, tokens: estimateTokens(text), range, totalChars: long.chars, truncated: long.truncated };
+}
+
+/** Describe which part of a long source an attachment covers (sent to the model with the text). */
+export function describeAttachmentScope(a: ContextAttachment): string | undefined {
+  if (!a.range) return undefined;
+  const what = a.kind === 'selection' ? '选区' : '文档';
+  const total = a.totalChars ?? a.chars;
+  if (a.range.kind === 'chunk') {
+    const heading = a.range.heading ? `，起始标题「${a.range.heading}」` : '';
+    return `【挂载范围】${what}${describeRange(a.range)}（第 ${a.range.start + 1}–${a.range.end} 字，共 ${total} 字${heading}）。其余内容未提供，请勿臆测。`;
+  }
+  return `【挂载范围】${what}首尾窗口（开头 ${a.range.headChars} 字 + 结尾 ${a.range.tailChars} 字，中间省略 ${a.range.omittedChars} 字，共 ${total} 字）。省略部分未提供，请勿臆测。`;
 }
 
 export const CHAT_SYSTEM_PROMPT =
@@ -51,8 +86,9 @@ function shorten(text: string | undefined, max: number): string | undefined {
 
 /** Render a user turn (attachments + instruction) into the text sent to the model. */
 export function renderUserTurn(turn: ChatTurn, maxAttachmentChars = Infinity): string {
-  const blocks = (turn.attachments ?? []).map((a) =>
-    renderContext(
+  const blocks = (turn.attachments ?? []).map((a) => {
+    const scope = describeAttachmentScope(a);
+    const block = renderContext(
       a.kind === 'selection'
         ? {
             scope: 'selection',
@@ -61,8 +97,9 @@ export function renderUserTurn(turn: ChatTurn, maxAttachmentChars = Infinity): s
             after: shorten(a.after, Math.floor(maxAttachmentChars / 4)),
           }
         : { scope: 'document', selection: '', document: shorten(a.text, maxAttachmentChars) },
-    ),
-  );
+    );
+    return scope ? `${scope}\n${block}` : block;
+  });
   const instruction = turn.prompt ?? turn.content;
   if (!blocks.length) return instruction;
   return `${blocks.join('\n\n')}\n\n【指令】\n${instruction || '请阅读以上内容。'}`;
@@ -141,6 +178,30 @@ export class ChatController {
     return { id: newProviderId(), kind, text, chars: text.length, truncated: /\[truncated\]$/.test(text) };
   }
 
+  /**
+   * Read the selection or the whole document for attaching. Texts within `budget` come back as a
+   * ready attachment; longer ones as `LongContent` so the UI can let the user pick a chunk or a
+   * head+tail window (see `attachmentFromRange`).
+   */
+  async prepareAttachment(kind: 'selection' | 'document', budget = DEFAULT_CONTEXT_BUDGET): Promise<PreparedAttachment> {
+    const doc = this.opts.assistant.document;
+    let text: string;
+    let truncated = false;
+    if (kind === 'selection') {
+      text = await doc.getSelectedText();
+      if (!text.trim()) throw new AssistantError('当前没有选中文本');
+    } else {
+      if (!doc.capabilities.readDocument) throw new AssistantError('当前宿主不支持读取全文');
+      text = await doc.getDocumentText({ maxChars: this.opts.maxDocumentReadChars ?? 2_000_000 });
+      if (!text.trim()) throw new AssistantError('文档为空');
+      truncated = /\[truncated\]$/.test(text);
+    }
+    if (!exceedsBudget(text, budget)) {
+      return { attachment: { id: newProviderId(), kind, text, chars: text.length, tokens: estimateTokens(text), truncated: truncated || undefined } };
+    }
+    return { long: { kind, text, chars: text.length, tokens: estimateTokens(text), budget, chunks: chunkText(text, budget), truncated: truncated || undefined } };
+  }
+
   private requireConnector(): ResolvedConnector {
     const c = this.opts.resolveConnector();
     if (!c) throw new AssistantError('请先在「连接器」中添加并启用一个模型连接器');
@@ -205,8 +266,8 @@ export class ChatController {
   }
 
   /** Write an assistant answer back into the document. */
-  async apply(turn: Pick<ChatTurn, 'content' | 'actionId'>, mode: ApplyMode): Promise<void> {
-    await this.assistant.apply(textForApply(turn), mode);
+  async apply(turn: Pick<ChatTurn, 'content' | 'actionId'>, mode: ApplyMode, opts: WriteOptions = {}): Promise<void> {
+    await this.assistant.apply(textForApply(turn), mode, opts);
   }
 
   private async generate(

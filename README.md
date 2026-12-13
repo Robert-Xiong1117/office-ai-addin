@@ -27,30 +27,35 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │   │   ├── proxy.ts           #   本地代理客户端：按连接器模式改写 fetch、代理健康检查
 │   │   └── presets.ts         #   8 个供应商预设（不含任何密钥）
 │   ├── office/                # Office 宿主适配层
-│   │   ├── types.ts           #   OfficeDocumentAdapter 接口与能力声明
-│   │   ├── word.ts            #   WordDocumentAdapter（Word.run，可注入 runner 便于测试）
+│   │   ├── types.ts           #   OfficeDocumentAdapter 接口、能力声明（含 trackChanges）、WriteOptions
+│   │   ├── word.ts            #   WordDocumentAdapter（Word.run，可注入 runner；修订模式写入并恢复原开关）
 │   │   ├── excel.ts           #   ExcelDocumentAdapter（选区/已用区域读写，TSV 交换）
 │   │   ├── powerpoint.ts      #   PowerPointDocumentAdapter（Common API 读写选区，占位）
-│   │   ├── mock.ts            #   MockDocumentAdapter（浏览器独立调试）
+│   │   ├── mock.ts            #   MockDocumentAdapter（浏览器独立调试，记录修订写入）
 │   │   └── detect.ts          #   宿主检测 + 适配器工厂（无 Office/超时自动回退 Mock）
 │   ├── core/                  # 文档 AI 编排、多轮对话与动作引擎
 │   │   ├── actions.ts         #   快捷动作定义与 ActionRegistry（润色/总结/翻译/续写/审阅/自定义）
 │   │   ├── prompt.ts          #   上下文渲染、消息组装、输出清洗
 │   │   ├── assistant.ts       #   DocumentAssistant：取上下文 / 写回文档（按宿主能力）
 │   │   ├── conversations.ts   #   ConversationStore：多会话 + 消息历史持久化（KeyValueStorage 抽象）
-│   │   ├── chat.ts            #   ChatController：发送 / 快捷动作回合 / 停止 / 重新生成 / 附件 / 写回
+│   │   ├── chat.ts            #   ChatController：发送 / 快捷动作回合 / 停止 / 重新生成 / 附件（含长文分段）/ 写回
+│   │   ├── diff.ts            #   零依赖文本 Diff（Myers，段落/词/字三级、中英文混排、复杂度上限）
+│   │   ├── chunking.ts        #   长文档结构感知分块、首尾窗口、Token 粗估与上下文预算
 │   │   └── markdown.ts        #   零依赖安全 Markdown 解析（AST）+ 纯文本转换（写回文档用）
 │   └── ui/                    # Taskpane 侧边栏（适配 320–420px）
 │       ├── App.tsx            #   顶栏：连接器 + 模型快速切换、宿主标识、连接器入口
 │       ├── components/
 │       │   ├── ChatPanel.tsx        # 聊天窗口：消息列表、快捷动作、附件、输入框、停止
-│       │   ├── MessageItem.tsx      # 单条消息：Markdown、模型标识、复制/重新生成/应用到文档
+│       │   ├── MessageItem.tsx      # 单条消息：Markdown、模型标识、复制/重新生成/对比差异/应用到文档
+│       │   ├── DiffPreview.tsx      # 写回前差异对比预览（红删绿增、+N / -M 字、修订替换/直接替换/取消）
+│       │   ├── LongContentPicker.tsx # 超长全文/选区的分段挂载选择（第 i/N 段、首尾摘要窗口、预算）
 │       │   ├── ConversationList.tsx # 历史会话：切换、重命名、删除
 │       │   ├── Markdown.tsx         # 用 React 元素渲染 AST（无 innerHTML），代码块一键复制
 │       │   ├── ConnectorPanel.tsx   # 连接器卡片列表 + 本地代理设置
 │       │   ├── ConnectorEditor.tsx  # 新增/编辑表单、拉取模型（可筛选）、测试连接
 │       │   └── HostBadge / MockDocumentPanel
 │       ├── hooks.ts           #   store 订阅、剪贴板（含 WebView 兜底）
+│       ├── preferences.ts     #   界面偏好（修订开关、上下文预算）安全持久化，localStorage 异常时降级为内存
 │       ├── styles.css         #   浅/深色自适应，窄屏布局
 │       └── main.tsx           #   启动：检测宿主 → 创建适配器 → 渲染
 ├── server/
@@ -100,9 +105,24 @@ npm run dev:proxy    # 同上，并在同一进程中启动本地 CORS 代理（
 | 消息 | 用户 / AI 角色、每条回答标注 **连接器 · 模型**、生成中 / 已停止 / 出错状态、token 用量；“停止生成”保留已生成内容；最后一条回答支持“重新生成”，出错时为“重试”；“复制”复制原始 Markdown。 |
 | Markdown | 自研零依赖解析器：标题、粗体/斜体/删除线、有序/无序/嵌套列表、引用、行内代码、带“复制”按钮的代码块、表格（含对齐）、分隔线、链接。渲染**只生成 React 元素、从不使用 `innerHTML`**：模型输出中的 `<script>`、`<img onerror>` 等 HTML 一律按文本显示；链接仅允许 `http/https/mailto`（拦截 `javascript:`、`data:` 等），并带 `rel="noopener noreferrer"`。流式输出中未闭合的代码块也能正常显示。 |
 | 键盘与滚动 | Enter 发送、Shift+Enter 换行（输入法组字时不误发）；流式输出自动跟随到底部，用户向上滚动后不再抢滚动条，发送新消息时恢复跟随。 |
-| 文档上下文 | “+ 选区（N 字）”/“+ 全文”把当前选区或全文快照挂为附件（显示字数、截断提示，可单独移除），附件随该回合保存，可在消息中展开查看。较早回合的附件会被截短以节省 token，最新回合完整发送。 |
+| 文档上下文 | “+ 选区（N 字）”/“+ 全文”把当前选区或全文快照挂为附件（显示字数、≈Token 估算、截断提示，可单独移除），附件随该回合保存，可在消息中展开查看。较早回合的附件会被截短以节省 token，最新回合完整发送。超出单次预算的长文见下文“长文档分段挂载”。 |
 | 快捷动作 | 润色 / 总结 / 翻译（可选目标语言）/ 续写 / 审阅 作为对话回合运行，自动附带所需上下文（选区 + 前后文或全文），流式输出到聊天窗口。 |
 | 写回文档 | 每条回答下方“替换选区 / 插入后方 / 添加批注”，按宿主能力启用（不支持时置灰并提示），快捷动作的建议方式高亮；结果以内联状态反馈（✓ 已替换选区 / 失败原因）。普通对话回答会先转为纯文本（去除 Markdown 标记）再写入。 |
+| 修订模式写入 | 输入区上方的「修订模式写入」开关（偏好持久化在 `office-ai-addin.prefs.trackChanges.v1`，存储不可用时仅本次会话生效）。开启后“替换选区 / 插入后方”以 Word 修订（Track Changes）写入，按钮带 ✎ 标记，反馈为“✓ 已以修订模式替换选区”。不支持的宿主下开关置灰并悬停提示原因。 |
+| 写回前对比 | 回答下方「对比差异」展开预览：对比**当前选区**与 AI 建议内容（无选区时回退到该回合挂载的选区快照并提示先重新选中；两者都没有时明确提示将插入到光标处），红色删除线 / 绿色新增、`+N / -M 字` 统计，可切换 词 / 字 / 段落 粒度；面板内直接「修订模式替换」「直接替换」或「取消」。所有内容以纯文本节点渲染。 |
+
+### Word 修订模式（Track Changes）回写
+
+- `OfficeDocumentAdapter.capabilities.trackChanges` 声明能力；`replaceSelection(text, { trackChanges })` / `insertAfterSelection(text, { trackChanges })` 接收写回选项。
+- `WordDocumentAdapter` 通过 `Office.context.requirements.isSetSupported('WordApi', '1.5')` 检测支持。修订写入时先读取并保存 `document.changeTrackingMode`，切换到 `Word.ChangeTrackingMode.trackAll` 后写入，并在 `try / finally` 中恢复原值；若同一批次中的恢复同步失败，会在新的 `Word.run` 中再尝试一次，尽力避免改动用户文档的修订开关。
+- 宿主不支持（Word < WordApi 1.5、Excel、PowerPoint）时抛出结构化的 `TrackChangesUnsupportedError`（`code: 'TRACK_CHANGES_UNSUPPORTED'`、`host`、`requirement`），**不会静默降级为普通写入**。
+- Browser Mock 会把修订写入记录为修订条目（替换/插入、删除原文、插入新文、作者、时间戳），在“模拟文档”面板的「修订记录」中以红色删除线 / 绿色高亮展示；点击条目可选中对应文本，后续写入会同步平移条目位置。
+
+### 长文档分段挂载与上下文预算
+
+- 挂载全文或选区时给出字符数与粗略 Token 估算（中日韩字符≈1 token、其他文本≈4 字符/token）。
+- 文本超过单次预算（默认 12,000 字，可选 4k / 8k / 12k / 20k / 32k，偏好持久化）时不会直接整段塞给模型，而是弹出分段选择：按标题（Markdown `#`、“第X章”、“一、”、“1.2 …”等）与段落边界做结构感知分块；单段超长时优先在句末切分，必要时硬切，但**绝不劈开 Unicode 代理对**。
+- 可选择「第 i/N 段」（显示起始标题、字数、≈Token）或「首尾摘要窗口」（开头约 60% + 结尾约 40%，中间以“中间省略 N 字”标注）。附件徽标显示如“全文 · 第 2/5 段 · 11,980 / 58,000 字”，发送给模型时会附带【挂载范围】说明，提醒模型未提供部分不要臆测。全文读取上限为 2,000,000 字。
 
 ## 模型连接器
 
@@ -242,14 +262,14 @@ npm run sideload:mac               # 3. 写入 ~/Library/Containers/com.microsof
 - 仓库与构建产物中不包含任何 API Key；Key 由用户在连接器面板中填写，仅存本机。
 - Key 默认以密码框显示，卡片上只展示掩码。
 - Gemini Key 通过 `x-goog-api-key` 请求头发送，不出现在 URL 中（模型列表接口同样如此）。
-- 聊天中的 Markdown 不使用 `innerHTML` 渲染，链接协议白名单，杜绝模型输出导致的 XSS。
+- 聊天中的 Markdown 不使用 `innerHTML` 渲染，链接协议白名单，杜绝模型输出导致的 XSS；差异预览与修订记录同样只渲染纯文本节点。
 - 本地代理只监听本机、限制来源与协议、不记录密钥（见上文“本地 CORS 代理”）。
 - 生产环境若需团队共享密钥，建议通过自建网关代理请求，而不要把密钥下发给客户端。
 
 ## 后续迭代建议
 
-- **Word 能力深化**：修订模式（Track Changes）写回、保留格式的 HTML/OOXML 插入、按段落差异对比预览。
-- **长文档**：分块摘要 / map-reduce、Token 预算与截断策略可配置化。
+- **Word 能力深化**：保留格式的 HTML/OOXML 插入、按修订逐条接受/拒绝、批注线程回复。
+- **长文档**：基于已有分块的 map-reduce 全文摘要、多段同时挂载、按模型上下文窗口自动推荐预算。
 - **Excel / PowerPoint**：公式解释与生成、表格清洗；幻灯片大纲生成、整套演示文稿读取（PowerPointApi 1.4+）。
 - **Provider**：工具调用 / 结构化输出、多模态（图片）、请求重试与限流、用量统计与费用估算、Azure OpenAI / Bedrock 协议。
 - **聊天**：会话搜索与导出（Markdown / Word）、回答对比（多模型并行）、消息编辑后重发、长会话自动摘要压缩、IndexedDB 存储大附件。

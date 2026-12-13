@@ -1,6 +1,7 @@
 import { getDefaultStorage, newProviderId, type KeyValueStorage } from '../providers/configStore';
 import type { TokenUsage } from '../providers/types';
 import type { ApplyMode } from '../office/types';
+import type { AttachmentRange } from './chunking';
 
 /** A snapshot of document text attached to a user turn. */
 export interface ContextAttachment {
@@ -13,6 +14,12 @@ export interface ContextAttachment {
   /** Length of `text` in characters (shown in the UI). */
   chars: number;
   truncated?: boolean;
+  /** Only part of a long text was attached (a chunk or a head/tail window). */
+  range?: AttachmentRange;
+  /** Length of the whole source text when `range` is set. */
+  totalChars?: number;
+  /** Rough token estimate of `text`. */
+  tokens?: number;
 }
 
 export type MessageStatus = 'streaming' | 'done' | 'error' | 'aborted';
@@ -67,6 +74,17 @@ export interface ConversationStoreOptions {
 
 export type ConversationListener = (state: ConversationState) => void;
 
+const isCount = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+
+/** Persisted attachment ranges come from storage: accept only well-formed ones. */
+function isValidRange(r: unknown): r is AttachmentRange {
+  if (!r || typeof r !== 'object') return false;
+  const o = r as Record<string, unknown>;
+  if (o.kind === 'chunk') return isCount(o.index) && isCount(o.total) && isCount(o.start) && isCount(o.end) && (o.heading === undefined || typeof o.heading === 'string');
+  if (o.kind === 'headTail') return isCount(o.headChars) && isCount(o.tailChars) && isCount(o.omittedChars);
+  return false;
+}
+
 /** Derive a short title from the first user message. */
 export function deriveTitle(text: string, max = 24): string {
   const t = text.replace(/\s+/g, ' ').trim();
@@ -111,7 +129,10 @@ export class ConversationStore {
               && ['prompt', 'actionId', 'error', 'connectorId', 'connectorName', 'model', 'status', 'suggestedApply'].every((k) => m[k as keyof ChatTurn] === undefined || typeof m[k as keyof ChatTurn] === 'string')
               && (m.attachments === undefined || (Array.isArray(m.attachments) && m.attachments.every((a) => a && typeof a.id === 'string' && typeof a.text === 'string' && typeof a.chars === 'number'
                 && (a.kind === 'selection' || a.kind === 'document') && (a.before === undefined || typeof a.before === 'string') && (a.after === undefined || typeof a.after === 'string')))))
-            .map((m) => (m.status === 'streaming' ? { ...m, status: 'aborted' as const } : m)),
+            .map((m) => (m.status === 'streaming' ? { ...m, status: 'aborted' as const } : m))
+            .map((m) => (m.attachments?.some((a) => a.range !== undefined && !isValidRange(a.range))
+              ? { ...m, attachments: m.attachments.map(({ range, ...a }) => (isValidRange(range) ? { ...a, range } : a)) }
+              : m)),
         }));
       const activeId = conversations.some((c) => c.id === parsed.activeId) ? parsed.activeId! : (conversations[0]?.id ?? null);
       return { conversations, activeId };

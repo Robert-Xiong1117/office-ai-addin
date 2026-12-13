@@ -1,8 +1,25 @@
 import { memo, useState } from 'react';
-import type { ChatTurn } from '../../core/conversations';
+import { describeRange } from '../../core/chunking';
+import type { ChatTurn, ContextAttachment } from '../../core/conversations';
 import type { ApplyMode, DocumentCapabilities } from '../../office/types';
 import { useCopyFeedback } from '../hooks';
+import { DiffPreview, type DiffSource } from './DiffPreview';
 import { Markdown } from './Markdown';
+
+/** Chip text for an attachment, e.g. "全文 · 第 2/5 段 · 11,980 / 58,000 字". */
+export function attachmentLabel(a: ContextAttachment): string {
+  const kind = a.kind === 'selection' ? '选区' : '全文';
+  const range = describeRange(a.range);
+  const size = a.range && a.totalChars ? `${a.chars.toLocaleString('en-US')} / ${a.totalChars.toLocaleString('en-US')} 字` : `${a.chars} 字`;
+  return [kind, range, size].filter(Boolean).join(' · ') + (a.truncated ? '（已截断）' : '');
+}
+
+/** State of the "对比差异" panel of one assistant turn. */
+export interface PreviewState {
+  original: string;
+  source: DiffSource;
+  suggested: string;
+}
 
 export const APPLY_LABELS: Record<ApplyMode, string> = {
   replace: '替换选区',
@@ -22,6 +39,10 @@ const STATUS_LABELS: Record<string, string> = {
   error: '出错',
 };
 
+export function applyLabel(mode: ApplyMode, trackChanges?: boolean): string {
+  return trackChanges && mode !== 'comment' ? `以修订模式${APPLY_LABELS[mode]}` : APPLY_LABELS[mode];
+}
+
 export interface ApplyFeedback {
   kind: 'ok' | 'error' | 'pending';
   text: string;
@@ -34,12 +55,33 @@ interface Props {
   busy: boolean;
   capabilities: DocumentCapabilities;
   feedback?: ApplyFeedback;
-  onApply: (turn: ChatTurn, mode: ApplyMode) => void;
+  /** Effective "修订模式写入" setting (preference AND host support). */
+  trackChanges?: boolean;
+  /** Preferred-but-maybe-unsupported switch value, used to highlight the preview's tracked button. */
+  trackChangesPreferred?: boolean;
+  preview?: PreviewState;
+  onApply: (turn: ChatTurn, mode: ApplyMode, trackChanges?: boolean) => void;
+  onPreview?: (turn: ChatTurn) => void;
+  onClosePreview?: (turn: ChatTurn) => void;
   onRegenerate: (turn: ChatTurn) => void;
   onStop: () => void;
 }
 
-export const MessageItem = memo(function MessageItem({ turn, isLast, busy, capabilities, feedback, onApply, onRegenerate, onStop }: Props) {
+export const MessageItem = memo(function MessageItem({
+  turn,
+  isLast,
+  busy,
+  capabilities,
+  feedback,
+  trackChanges,
+  trackChangesPreferred,
+  preview,
+  onApply,
+  onPreview,
+  onClosePreview,
+  onRegenerate,
+  onStop,
+}: Props) {
   const { copied, copy } = useCopyFeedback();
   const [expanded, setExpanded] = useState<string | null>(null);
 
@@ -60,7 +102,7 @@ export const MessageItem = memo(function MessageItem({ turn, isLast, busy, capab
                 title="点击展开/收起内容"
                 onClick={() => setExpanded(expanded === a.id ? null : a.id)}
               >
-                {a.kind === 'selection' ? '选区' : '全文'} · {a.chars} 字{a.truncated ? '（已截断）' : ''}
+                {attachmentLabel(a)}
               </button>
             ))}
             {expanded && <pre className="attach-preview">{turn.attachments.find((a) => a.id === expanded)?.text}</pre>}
@@ -111,23 +153,48 @@ export const MessageItem = memo(function MessageItem({ turn, isLast, busy, capab
               {turn.status === 'error' ? '重试' : '重新生成'}
             </button>
           )}
+          {hasText && onPreview && capabilities.replaceSelection && (
+            <button
+              type="button"
+              className={`btn ghost sm ${preview ? 'on' : ''}`}
+              aria-expanded={!!preview}
+              title="对比当前选区与 AI 建议内容，确认后再替换"
+              onClick={() => (preview ? onClosePreview?.(turn) : onPreview(turn))}
+            >
+              对比差异
+            </button>
+          )}
           {hasText &&
             (Object.keys(APPLY_LABELS) as ApplyMode[]).map((mode) => {
               const supported = capabilities[CAP_FOR_MODE[mode]];
+              const tracked = !!trackChanges && mode !== 'comment';
               return (
                 <button
                   key={mode}
                   type="button"
-                  className={`btn sm ${mode === turn.suggestedApply ? 'primary' : ''}`}
+                  className={`btn sm ${mode === turn.suggestedApply ? 'primary' : ''} ${tracked ? 'tracked' : ''}`}
                   disabled={!supported || feedback?.kind === 'pending'}
-                  title={supported ? `将回答${APPLY_LABELS[mode]}` : `当前 Office 宿主不支持${APPLY_LABELS[mode]}`}
+                  title={supported ? `将回答${applyLabel(mode, tracked)}` : `当前 Office 宿主不支持${APPLY_LABELS[mode]}`}
                   onClick={() => onApply(turn, mode)}
                 >
                   {APPLY_LABELS[mode]}
+                  {tracked && <span className="tracked-mark" aria-hidden="true">✎</span>}
                 </button>
               );
             })}
         </div>
+      )}
+      {preview && !streaming && (
+        <DiffPreview
+          original={preview.original}
+          source={preview.source}
+          suggested={preview.suggested}
+          trackChangesSupported={capabilities.trackChanges}
+          trackChangesPreferred={!!trackChangesPreferred}
+          pending={feedback?.kind === 'pending'}
+          onConfirm={(tracked) => onApply(turn, 'replace', tracked)}
+          onCancel={() => onClosePreview?.(turn)}
+        />
       )}
       {feedback && (
         <div className={`apply-status ${feedback.kind}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>

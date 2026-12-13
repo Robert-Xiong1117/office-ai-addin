@@ -234,6 +234,49 @@ input[type='checkbox'], input[type='radio'] { width: auto; }
 .comments li { border-left: 3px solid #f0a020; padding: 4px 8px; background: var(--bg); border-radius: 4px; }
 .comments q { color: var(--muted); font-size: 11px; }
 
+/* ---------- write-back options / diff preview ---------- */
+.writeback-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.switch-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer; user-select: none; max-width: 100%; }
+.switch-chip.disabled { opacity: .55; cursor: not-allowed; }
+.switch-chip input { margin: 0; }
+.btn.on { border-color: var(--primary); color: var(--primary); }
+.btn.xs { font-size: 11px; padding: 0 6px; }
+.btn.tracked { border-style: dashed; }
+.tracked-mark { margin-left: 3px; font-size: 11px; }
+.diff-preview { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; background: var(--bg); min-width: 0; max-width: 100%; }
+.diff-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.diff-stats { font-size: 12px; font-variant-numeric: tabular-nums; }
+.diff-stat-ins { color: var(--ok); }
+.diff-stat-del { color: var(--danger); }
+.diff-gran { display: inline-flex; gap: 2px; margin-left: auto; }
+.diff-note { font-size: 12px; color: var(--warn); }
+.diff-note.muted { color: var(--muted); }
+.diff-body { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; line-height: 1.6; background: var(--surface); border-radius: 6px; padding: 6px; font-size: 12px; }
+.diff-del { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); text-decoration: line-through; }
+.diff-ins { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); text-decoration: none; }
+.diff-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* ---------- long content picker ---------- */
+.long-picker { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.long-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.long-budget { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+.chunk-list { list-style: none; margin: 0; padding: 0; max-height: 160px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.chunk-btn { width: 100%; display: flex; gap: 6px; align-items: baseline; text-align: left; border: 1px solid transparent; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; padding: 3px 6px; border-radius: 6px; min-width: 0; }
+.chunk-btn:hover { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.chunk-no { flex: none; color: var(--primary); }
+.chunk-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chunk-size { flex: none; font-size: 11px; }
+.long-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.attach-chip { max-width: 100%; overflow-wrap: anywhere; }
+
+/* ---------- mock revisions ---------- */
+.revisions { display: flex; flex-direction: column; gap: 4px; }
+.revisions-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.revisions ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.revision { width: 100%; text-align: left; border: none; border-left: 3px solid var(--primary); background: var(--bg); color: inherit; font: inherit; border-radius: 4px; padding: 4px 8px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.revision-meta { font-size: 11px; }
+.revision-body { font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
+
 /* Typical Word task pane width (~380px): tighten the top bar, collapse the host badge to its dot. */
 @media (max-width: 400px) {
   .topbar { gap: 4px; padding: 6px; }

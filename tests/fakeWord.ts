@@ -7,25 +7,44 @@ export class FakeWordDoc {
   comments: Array<{ anchor: string; text: string }> = [];
   syncs = 0;
   lastSelect?: { start: number; end: number };
+  /** Document-level revision switch (`Word.Document.changeTrackingMode`). */
+  changeTrackingMode = 'Off';
+  /** Every value assigned to changeTrackingMode, in order. */
+  modeLog: string[] = [];
+  /** changeTrackingMode at the moment each text write happened. */
+  writeModes: string[] = [];
+  /** Throw from the next text write (simulates a failing insert). */
+  failNextWrite?: Error;
+  /** 1-based sync numbers that should throw. */
+  failSyncs = new Set<number>();
+  runs = 0;
   constructor(
     public text: string,
     public selStart = 0,
     public selEnd = 0,
   ) {}
 
-  run = async <T>(batch: (ctx: any) => Promise<T>): Promise<T> => batch(new FakeContext(this));
+  run = async <T>(batch: (ctx: any) => Promise<T>): Promise<T> => {
+    this.runs++;
+    return batch(new FakeContext(this));
+  };
+
+  recordWrite() {
+    if (this.failNextWrite) {
+      const e = this.failNextWrite;
+      this.failNextWrite = undefined;
+      throw e;
+    }
+    this.writeModes.push(this.changeTrackingMode);
+  }
 }
 
 class FakeContext {
   private pending = new Set<Loadable>();
-  document: { body: FakeRange & { getRange(loc: string): FakeRange }; getSelection(): FakeRange };
+  document: FakeDocument;
 
   constructor(private doc: FakeWordDoc) {
-    const body = new FakeRange(this, doc, 0, () => doc.text.length) as FakeRange & { getRange(loc: string): FakeRange };
-    this.document = {
-      body,
-      getSelection: () => new FakeRange(this, doc, doc.selStart, doc.selEnd),
-    };
+    this.document = new FakeDocument(this, doc);
   }
 
   track(l: Loadable) {
@@ -34,6 +53,10 @@ class FakeContext {
 
   async sync() {
     this.doc.syncs++;
+    if (this.doc.failSyncs.has(this.doc.syncs)) {
+      this.pending.clear();
+      throw new Error(`GeneralException: sync #${this.doc.syncs} failed`);
+    }
     for (const l of this.pending) l.loaded = true;
     this.pending.clear();
   }
@@ -41,6 +64,36 @@ class FakeContext {
 
 interface Loadable {
   loaded: boolean;
+}
+
+class FakeDocument implements Loadable {
+  loaded = false;
+  body: FakeRange;
+  constructor(
+    private ctx: FakeContext,
+    private doc: FakeWordDoc,
+  ) {
+    this.body = new FakeRange(ctx, doc, 0, () => doc.text.length);
+  }
+
+  getSelection() {
+    return new FakeRange(this.ctx, this.doc, this.doc.selStart, this.doc.selEnd);
+  }
+
+  load(_props?: string) {
+    this.ctx.track(this);
+    return this;
+  }
+
+  get changeTrackingMode() {
+    if (!this.loaded) throw new Error('PropertyNotLoaded: changeTrackingMode');
+    return this.doc.changeTrackingMode;
+  }
+
+  set changeTrackingMode(mode: string) {
+    this.doc.changeTrackingMode = mode;
+    this.doc.modeLog.push(mode);
+  }
 }
 
 class FakeRange implements Loadable {
@@ -90,6 +143,7 @@ class FakeRange implements Loadable {
 
   insertText(text: string, loc: 'Replace') {
     if (loc !== 'Replace') throw new Error('fake only supports Replace');
+    this.doc.recordWrite();
     this.doc.text = this.doc.text.slice(0, this.start) + text + this.doc.text.slice(this.end);
     return new FakeRange(this.ctx, this.doc, this.start, this.start + text.length);
   }
@@ -108,6 +162,7 @@ class FakeRange implements Loadable {
 
   insertParagraph(text: string, loc: 'After') {
     if (loc !== 'After') throw new Error('fake only supports After');
+    this.doc.recordWrite();
     const at = this.end;
     this.doc.text = `${this.doc.text.slice(0, at)}\n${text}${this.doc.text.slice(at)}`;
     return new FakeRange(this.ctx, this.doc, at + 1, at + 1 + text.length);

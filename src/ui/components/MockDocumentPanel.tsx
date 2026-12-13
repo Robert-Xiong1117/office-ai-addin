@@ -44,6 +44,31 @@ export function MockDocumentPanel({ adapter }: { adapter: MockDocumentAdapter })
             onMouseUp={syncSelection}
           />
           <small className="hint">在上方选中文字即可作为选区；生成结果应用后会直接更新此文档。</small>
+          {state.revisions.length > 0 && (
+            <div className="revisions" data-testid="mock-revisions">
+              <div className="revisions-head">
+                <strong>修订记录（{state.revisions.length}）</strong>
+                <button type="button" className="btn ghost sm" onClick={() => adapter.clearRevisions()}>
+                  清除记录
+                </button>
+              </div>
+              <ol aria-label="修订记录">
+                {state.revisions.map((r) => (
+                  <li key={r.id}>
+                    <button type="button" className="revision" title="在文档中选中该修订插入的文本" onClick={() => adapter.selectRevision(r.id)}>
+                      <span className="revision-meta muted">
+                        {r.type === 'replace' ? '替换' : '插入'} · {r.author} · {new Date(r.timestamp).toLocaleTimeString()}
+                      </span>
+                      <span className="revision-body">
+                        {r.deleted && <del className="diff-del">{clip(r.deleted)}</del>}
+                        <ins className="diff-ins">{clip(r.inserted)}</ins>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
           {state.comments.length > 0 && (
             <ul className="comments" aria-label="批注">
               {state.comments.map((c) => (
@@ -58,4 +83,8 @@ export function MockDocumentPanel({ adapter }: { adapter: MockDocumentAdapter })
       )}
     </section>
   );
+}
+
+function clip(text: string, max = 80): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
 }

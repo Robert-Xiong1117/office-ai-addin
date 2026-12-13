@@ -6,6 +6,7 @@ import {
   type OfficeDocumentAdapter,
   type ReadOptions,
   type SelectionContext,
+  type WriteOptions,
 } from './types';
 
 export interface MockComment {
@@ -17,11 +18,33 @@ export interface MockComment {
   text: string;
 }
 
+/** A tracked change recorded by a write with `{ trackChanges: true }` (mirrors a Word revision). */
+export interface MockRevision {
+  id: number;
+  type: 'replace' | 'insert';
+  /** Original text removed by the write ('' for pure insertions). */
+  deleted: string;
+  /** New text written. */
+  inserted: string;
+  /** Range of the inserted text in the document right after the write. */
+  start: number;
+  end: number;
+  author: string;
+  timestamp: number;
+}
+
 export interface MockDocumentState {
   text: string;
   selectionStart: number;
   selectionEnd: number;
   comments: MockComment[];
+  /** Tracked changes, oldest first. */
+  revisions: MockRevision[];
+}
+
+export interface MockAdapterOptions {
+  now?: () => number;
+  author?: string;
 }
 
 export const SAMPLE_DOCUMENT = `Office AI 助手示例文档
@@ -45,21 +68,42 @@ export class MockDocumentAdapter implements OfficeDocumentAdapter {
     replaceSelection: true,
     insertAfterSelection: true,
     addComment: true,
+    trackChanges: true,
   };
 
   private state: MockDocumentState;
   private nextCommentId = 1;
+  private nextRevisionId = 1;
+  private readonly now: () => number;
+  private readonly author: string;
   private changeListeners = new Set<(s: MockDocumentState) => void>();
   private selectionListeners = new Set<() => void>();
 
-  constructor(text = SAMPLE_DOCUMENT) {
-    this.state = { text, selectionStart: 0, selectionEnd: 0, comments: [] };
+  constructor(text = SAMPLE_DOCUMENT, opts: MockAdapterOptions = {}) {
+    this.state = { text, selectionStart: 0, selectionEnd: 0, comments: [], revisions: [] };
+    this.now = opts.now ?? Date.now;
+    this.author = opts.author ?? 'Office AI';
   }
 
   // ---- mock-only API used by the browser preview UI and tests ----
 
   getState(): MockDocumentState {
-    return { ...this.state, comments: [...this.state.comments] };
+    return { ...this.state, comments: [...this.state.comments], revisions: [...this.state.revisions] };
+  }
+
+  /** Forget all tracked-change records (the text keeps its current content). */
+  clearRevisions(): void {
+    if (!this.state.revisions.length) return;
+    this.state = { ...this.state, revisions: [] };
+    this.emitChange();
+  }
+
+  /** Select the text inserted by a revision (clamped to the current document). Returns false if unknown. */
+  selectRevision(id: number): boolean {
+    const r = this.state.revisions.find((x) => x.id === id);
+    if (!r) return false;
+    this.select(r.start, r.end);
+    return true;
   }
 
   setText(text: string): void {
@@ -117,16 +161,19 @@ export class MockDocumentAdapter implements OfficeDocumentAdapter {
     };
   }
 
-  async replaceSelection(newText: string): Promise<void> {
+  async replaceSelection(newText: string, opts: WriteOptions = {}): Promise<void> {
     const { text, selectionStart, selectionEnd } = this.state;
     const updated = text.slice(0, selectionStart) + newText + text.slice(selectionEnd);
     const end = selectionStart + newText.length;
-    this.state = { ...this.state, text: updated, selectionStart: end, selectionEnd: end };
+    const deleted = text.slice(selectionStart, selectionEnd);
+    const shifted = shiftRevisions(this.state.revisions, selectionStart, selectionEnd - selectionStart, newText.length);
+    const revisions = opts.trackChanges ? [...shifted, this.revision(deleted ? 'replace' : 'insert', deleted, newText, selectionStart, end)] : shifted;
+    this.state = { ...this.state, text: updated, selectionStart: end, selectionEnd: end, revisions };
     this.emitChange();
     for (const l of this.selectionListeners) l();
   }
 
-  async insertAfterSelection(newText: string): Promise<void> {
+  async insertAfterSelection(newText: string, opts: WriteOptions = {}): Promise<void> {
     // Mirror Word: insert as new paragraph(s) after the paragraph containing the selection end.
     const { text, selectionEnd } = this.state;
     let paraEnd = text.indexOf('\n', selectionEnd);
@@ -134,7 +181,9 @@ export class MockDocumentAdapter implements OfficeDocumentAdapter {
     const insertion = `\n${normalizeNewlines(newText)}`;
     const updated = text.slice(0, paraEnd) + insertion + text.slice(paraEnd);
     const caret = paraEnd + insertion.length;
-    this.state = { ...this.state, text: updated, selectionStart: caret, selectionEnd: caret };
+    const shifted = shiftRevisions(this.state.revisions, paraEnd, 0, insertion.length);
+    const revisions = opts.trackChanges ? [...shifted, this.revision('insert', '', insertion, paraEnd, caret)] : shifted;
+    this.state = { ...this.state, text: updated, selectionStart: caret, selectionEnd: caret, revisions };
     this.emitChange();
     for (const l of this.selectionListeners) l();
   }
@@ -157,10 +206,26 @@ export class MockDocumentAdapter implements OfficeDocumentAdapter {
     return () => this.selectionListeners.delete(listener);
   }
 
+  private revision(type: MockRevision['type'], deleted: string, inserted: string, start: number, end: number): MockRevision {
+    return { id: this.nextRevisionId++, type, deleted, inserted, start, end, author: this.author, timestamp: this.now() };
+  }
+
   private emitChange() {
     const snapshot = this.getState();
     for (const l of this.changeListeners) l(snapshot);
   }
+}
+
+/** Keep earlier revision ranges pointing at their text after an edit replacing `removed` chars at `at` with `added` chars. */
+function shiftRevisions(revisions: MockRevision[], at: number, removed: number, added: number): MockRevision[] {
+  const delta = added - removed;
+  if (!revisions.length || (delta === 0 && removed === 0)) return revisions;
+  return revisions.map((r) => {
+    if (r.end <= at) return r;
+    if (r.start >= at + removed) return { ...r, start: r.start + delta, end: r.end + delta };
+    const start = Math.min(r.start, at);
+    return { ...r, start, end: Math.max(start, r.end + delta) };
+  });
 }
 
 function clamp(n: number, lo: number, hi: number) {

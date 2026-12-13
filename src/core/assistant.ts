@@ -1,4 +1,4 @@
-import type { ApplyMode, OfficeDocumentAdapter } from '../office/types';
+import { TrackChangesUnsupportedError, type ApplyMode, type OfficeDocumentAdapter, type WriteOptions } from '../office/types';
 import type { AIProvider, ChatMessage, TokenUsage } from '../providers/types';
 import { ActionRegistry, type ActionParams, type ContextScope } from './actions';
 import { buildMessages, cleanModelOutput, DEFAULT_SYSTEM_PROMPT, type DocumentContext } from './prompt';
@@ -123,16 +123,19 @@ export class DocumentAssistant {
   }
 
   /** Write a (previewed) result back into the document. */
-  async apply(text: string, mode: ApplyMode): Promise<void> {
+  async apply(text: string, mode: ApplyMode, opts: WriteOptions = {}): Promise<void> {
     if (!text.trim()) throw new AssistantError('没有可应用的内容');
     const caps = this.adapter.capabilities;
+    // Never silently drop an explicit tracked-changes request (comments are not revisions).
+    if (opts.trackChanges && mode !== 'comment' && !caps.trackChanges) throw new TrackChangesUnsupportedError(this.adapter.host);
+    const write: WriteOptions = opts.trackChanges ? { trackChanges: true } : {};
     switch (mode) {
       case 'replace':
         if (!caps.replaceSelection) throw new AssistantError('当前宿主不支持替换选区');
-        return this.adapter.replaceSelection(text);
+        return this.adapter.replaceSelection(text, write);
       case 'insertAfter':
         if (!caps.insertAfterSelection) throw new AssistantError('当前宿主不支持插入');
-        return this.adapter.insertAfterSelection(text);
+        return this.adapter.insertAfterSelection(text, write);
       case 'comment':
         if (!caps.addComment) throw new AssistantError('当前宿主不支持批注');
         return this.adapter.addComment(text);
