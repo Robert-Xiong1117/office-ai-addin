@@ -1,0 +1,177 @@
+/**
+ * Sideload manifest.xml into Word for Mac (or remove it again) by copying it into Word's `wef`
+ * folder, as Microsoft documents for Office on Mac. Safe by construction:
+ *
+ *  - writes exactly one file with its own name (office-ai-addin.manifest.xml);
+ *  - never overwrites a file in that folder unless it is our own add-in (same <Id>);
+ *  - unsideload only deletes that one file, and only if it still holds our <Id>;
+ *  - never launches, focuses or quits Word.
+ *
+ * Usage:  npm run sideload:mac   [-- --wef-dir <dir>] [--manifest <file>] [--dry-run]
+ *         npm run unsideload:mac [-- --wef-dir <dir>]
+ * Env:    OFFICE_ADDIN_WEF_DIR overrides the target folder (used by tests).
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseManifest } from './manifest.ts';
+
+export const SIDELOAD_FILE_NAME = 'office-ai-addin.manifest.xml';
+export const WEF_DIR_ENV = 'OFFICE_ADDIN_WEF_DIR';
+export const WORD_CONTAINER = join('Library', 'Containers', 'com.microsoft.Word');
+
+export function defaultWefDir(home: string = homedir()): string {
+  return join(home, WORD_CONTAINER, 'Data', 'Documents', 'wef');
+}
+
+export function resolveWefDir(opts: { wefDir?: string; env?: Record<string, string | undefined>; home?: string } = {}): string {
+  return resolve(opts.wefDir || opts.env?.[WEF_DIR_ENV] || defaultWefDir(opts.home));
+}
+
+export interface WefManifest {
+  file: string;
+  id?: string;
+  displayName?: string;
+}
+
+/** Manifests currently in the wef folder (read-only). Missing folder → []. */
+export function listWefManifests(wefDir: string): WefManifest[] {
+  if (!existsSync(wefDir)) return [];
+  return readdirSync(wefDir)
+    .filter((f) => f.toLowerCase().endsWith('.xml'))
+    .map((file) => {
+      try {
+        const info = parseManifest(readFileSync(join(wefDir, file), 'utf8'));
+        return { file, id: info.id, displayName: info.displayName };
+      } catch {
+        return { file };
+      }
+    });
+}
+
+export type SideloadState = 'not-installed' | 'up-to-date' | 'outdated' | 'foreign';
+
+/** Where our manifest stands in the wef folder (read-only). */
+export function sideloadStatus(manifestXml: string, wefDir: string): { state: SideloadState; target: string; duplicates: string[] } {
+  const target = join(wefDir, SIDELOAD_FILE_NAME);
+  const id = parseManifest(manifestXml).id;
+  const duplicates = listWefManifests(wefDir)
+    .filter((m) => m.file !== SIDELOAD_FILE_NAME && id && m.id?.toLowerCase() === id.toLowerCase())
+    .map((m) => m.file);
+  if (!existsSync(target)) return { state: 'not-installed', target, duplicates };
+  const current = readFileSync(target, 'utf8');
+  if (parseManifest(current).id?.toLowerCase() !== id?.toLowerCase()) return { state: 'foreign', target, duplicates };
+  return { state: current === manifestXml ? 'up-to-date' : 'outdated', target, duplicates };
+}
+
+export interface SideloadResult {
+  ok: boolean;
+  action: 'installed' | 'updated' | 'unchanged' | 'removed' | 'absent' | 'refused' | 'dry-run';
+  target: string;
+  message: string;
+  /** Other manifests in wef that share our <Id> (e.g. left by office-addin-debugging). */
+  duplicates?: string[];
+}
+
+export interface SideloadOptions {
+  manifestPath: string;
+  wefDir: string;
+  dryRun?: boolean;
+  /** Allow creating the wef folder even when Word's container is not found next to it. */
+  allowMissingContainer?: boolean;
+}
+
+/** The Word sandbox folder that must already exist for the default wef location (Word launched once). */
+function wordContainerOf(wefDir: string): string | undefined {
+  const i = wefDir.indexOf(join('Containers', 'com.microsoft.Word'));
+  return i >= 0 ? join(wefDir.slice(0, i), 'Containers', 'com.microsoft.Word', 'Data', 'Documents') : undefined;
+}
+
+export function sideload(opts: SideloadOptions): SideloadResult {
+  const target = join(opts.wefDir, SIDELOAD_FILE_NAME);
+  if (!existsSync(opts.manifestPath)) return { ok: false, action: 'refused', target, message: `找不到清单：${opts.manifestPath}` };
+  const xml = readFileSync(opts.manifestPath, 'utf8');
+  const id = parseManifest(xml).id;
+  if (!/<OfficeApp\b/.test(xml) || !id) return { ok: false, action: 'refused', target, message: `${opts.manifestPath} 不是有效的 Office 加载项清单（缺少 <OfficeApp>/<Id>）` };
+
+  const container = wordContainerOf(opts.wefDir);
+  if (container && !existsSync(container) && !opts.allowMissingContainer) {
+    return { ok: false, action: 'refused', target, message: `未找到 Word 沙盒目录 ${container}：请先安装并至少启动一次 Microsoft Word。` };
+  }
+  if (existsSync(opts.wefDir) && !statSync(opts.wefDir).isDirectory()) {
+    return { ok: false, action: 'refused', target, message: `${opts.wefDir} 存在但不是目录` };
+  }
+
+  const status = sideloadStatus(xml, opts.wefDir);
+  const base = { target, duplicates: status.duplicates };
+  if (status.state === 'foreign') {
+    return { ...base, ok: false, action: 'refused', message: `${target} 已存在且属于另一个加载项（<Id> 不同），未覆盖。` };
+  }
+  if (status.state === 'up-to-date') return { ...base, ok: true, action: 'unchanged', message: `已侧载且内容一致：${target}` };
+  if (opts.dryRun) return { ...base, ok: true, action: 'dry-run', message: `将${status.state === 'outdated' ? '更新' : '写入'} ${target}（dry-run，未改动）` };
+
+  mkdirSync(opts.wefDir, { recursive: true });
+  const tmp = join(dirname(target), `.${SIDELOAD_FILE_NAME}.${process.pid}.tmp`);
+  writeFileSync(tmp, xml);
+  renameSync(tmp, target);
+  return {
+    ...base,
+    ok: true,
+    action: status.state === 'outdated' ? 'updated' : 'installed',
+    message: `${status.state === 'outdated' ? '已更新' : '已写入'} ${target}`,
+  };
+}
+
+export function unsideload(opts: { wefDir: string; manifestPath?: string; dryRun?: boolean }): SideloadResult {
+  const target = join(opts.wefDir, SIDELOAD_FILE_NAME);
+  if (!existsSync(target)) return { ok: true, action: 'absent', target, message: `未侧载（${target} 不存在），无需移除。` };
+  const ours = opts.manifestPath && existsSync(opts.manifestPath) ? parseManifest(readFileSync(opts.manifestPath, 'utf8')).id : undefined;
+  const theirs = parseManifest(readFileSync(target, 'utf8')).id;
+  if (ours && theirs?.toLowerCase() !== ours.toLowerCase()) {
+    return { ok: false, action: 'refused', target, message: `${target} 的 <Id> 与本项目清单不同，未删除。` };
+  }
+  if (opts.dryRun) return { ok: true, action: 'dry-run', target, message: `将删除 ${target}（dry-run，未改动）` };
+  rmSync(target);
+  return { ok: true, action: 'removed', target, message: `已移除 ${target}（其他加载项清单未改动）` };
+}
+
+export function parseArgs(argv: string[]) {
+  const out: { wefDir?: string; manifest?: string; dryRun: boolean; remove: boolean; help: boolean } = { dryRun: false, remove: false, help: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--wef-dir') out.wefDir = argv[++i];
+    else if (a.startsWith('--wef-dir=')) out.wefDir = a.slice('--wef-dir='.length);
+    else if (a === '--manifest') out.manifest = argv[++i];
+    else if (a.startsWith('--manifest=')) out.manifest = a.slice('--manifest='.length);
+    else if (a === '--dry-run') out.dryRun = true;
+    else if (a === '--remove' || a === '--uninstall') out.remove = true;
+    else if (a === '-h' || a === '--help') out.help = true;
+  }
+  return out;
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) {
+    console.log('用法: node scripts/sideload-mac.ts [--remove] [--wef-dir <dir>] [--manifest <file>] [--dry-run]');
+    return;
+  }
+  const manifestPath = resolve(args.manifest ?? 'manifest.xml');
+  const wefDir = resolveWefDir({ wefDir: args.wefDir, env: process.env });
+  if (process.platform !== 'darwin' && !args.wefDir && !process.env[WEF_DIR_ENV]) {
+    console.error('sideload:mac 仅适用于 macOS（或通过 --wef-dir 指定目标目录）。');
+    process.exitCode = 1;
+    return;
+  }
+  const r = args.remove ? unsideload({ wefDir, manifestPath, dryRun: args.dryRun }) : sideload({ manifestPath, wefDir, dryRun: args.dryRun, allowMissingContainer: !!(args.wefDir || process.env[WEF_DIR_ENV]) });
+  console.log(`${r.ok ? '✓' : '✗'} ${r.message}`);
+  if (r.duplicates?.length) console.log(`! wef 中还有同 <Id> 的清单：${r.duplicates.join(', ')}（可能来自 office-addin-debugging），Word 可能显示两个条目。`);
+  if (r.ok && !args.remove && r.action !== 'dry-run') {
+    console.log('下一步：npm run dev（HTTPS）→ 重启 Word → 开始 › 加载项（或 插入 › 我的加载项）› 选择「AI 文档助手」。');
+  }
+  if (r.ok && args.remove && r.action === 'removed') console.log('重启 Word 后加载项条目消失。');
+  if (!r.ok) process.exitCode = 1;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

@@ -17,7 +17,10 @@
     "certs": "npx --yes office-addin-dev-certs install",
     "validate:manifest": "npx --yes office-addin-manifest validate manifest.xml",
     "sideload:word": "npx --yes office-addin-debugging start manifest.xml desktop --app word",
-    "sideload:stop": "npx --yes office-addin-debugging stop manifest.xml"
+    "sideload:stop": "npx --yes office-addin-debugging stop manifest.xml",
+    "doctor": "node scripts/doctor.ts",
+    "sideload:mac": "node scripts/sideload-mac.ts",
+    "unsideload:mac": "node scripts/sideload-mac.ts --remove"
   },
   "dependencies": {
     "react": "^19.3.1",

@@ -2,23 +2,25 @@
 import { defineConfig, type Plugin } from 'vite';
 import { optionsFromEnv, startProxy, type RunningProxy } from './server/proxy.ts';
 import react from '@vitejs/plugin-react';
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { devCertsDir, loadDevCerts } from './server/devCerts.ts';
 
 /**
  * Office desktop requires the taskpane to be served over trusted HTTPS.
- * If `npx office-addin-dev-certs install` has been run, reuse those certs;
- * otherwise fall back to plain HTTP (fine for browser-mock development).
+ * If `npm run certs` (office-addin-dev-certs) has been run, reuse those certs;
+ * otherwise fall back to plain HTTP (fine for browser-mock development, not for Word).
  */
+let httpsNoticeShown = false;
 function devHttps() {
-  const dir = join(homedir(), '.office-addin-dev-certs');
-  const key = join(dir, 'localhost.key');
-  const cert = join(dir, 'localhost.crt');
-  if (existsSync(key) && existsSync(cert)) {
-    return { key: readFileSync(key), cert: readFileSync(cert) };
+  const tls = loadDevCerts();
+  if (!httpsNoticeShown && !process.env.VITEST) {
+    httpsNoticeShown = true;
+    console.info(
+      tls
+        ? `[office-ai] HTTPS dev server using certs from ${devCertsDir()}`
+        : `[office-ai] No dev certs in ${devCertsDir()} -> serving plain HTTP (browser mock only). Run \`npm run certs\` for Word.`,
+    );
   }
-  return undefined;
+  return tls;
 }
 
 /** `vite --mode proxy` (npm run dev:proxy) also starts the local CORS proxy alongside the dev server. */

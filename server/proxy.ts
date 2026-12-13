@@ -19,16 +19,14 @@
  * This file only uses Node built-ins and erasable TypeScript syntax, so Node >= 22.18 runs it
  * directly (`node server/proxy.ts`).
  */
-import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, Server, ServerResponse } from 'node:http';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
+import { devCertsDir, loadDevCerts } from './devCerts.ts';
 
 export const PROXY_VERSION = '1.0.0';
 export const TARGET_HEADER = 'x-target-url';
@@ -378,19 +376,12 @@ export async function startProxy(options: StartOptions = {}): Promise<RunningPro
   };
 }
 
-function devCerts(): StartOptions['tls'] | undefined {
-  const dir = join(homedir(), '.office-addin-dev-certs');
-  const key = join(dir, 'localhost.key');
-  const cert = join(dir, 'localhost.crt');
-  return existsSync(key) && existsSync(cert) ? { key: readFileSync(key), cert: readFileSync(cert) } : undefined;
-}
-
 const splitList = (v: string | undefined) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined);
 
 /** Options from environment variables (used by the CLI and the Vite dev plugin). */
 export function optionsFromEnv(env: Record<string, string | undefined> = process.env): StartOptions {
   const wantsHttps = env.PROXY_HTTPS === '1' || env.PROXY_HTTPS === 'true';
-  const tls = wantsHttps ? devCerts() : undefined;
+  const tls = wantsHttps ? loadDevCerts(devCertsDir(env)) : undefined;
   if (wantsHttps && !tls) console.warn('[proxy] PROXY_HTTPS=1 but no dev certs found; run `npm run certs`. Falling back to http.');
   return {
     host: env.PROXY_HOST || (tls ? 'localhost' : '127.0.0.1'),

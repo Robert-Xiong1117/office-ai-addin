@@ -54,7 +54,12 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │       ├── styles.css         #   浅/深色自适应，窄屏布局
 │       └── main.tsx           #   启动：检测宿主 → 创建适配器 → 渲染
 ├── server/
-│   └── proxy.ts               # 本地 CORS 代理（仅 Node 内置模块，node 直接运行 TS）
+│   ├── proxy.ts               # 本地 CORS 代理（仅 Node 内置模块，node 直接运行 TS）
+│   └── devCerts.ts            # 共享的 HTTPS 开发证书查找/检查（缺失时回退 HTTP）
+├── scripts/
+│   ├── doctor.ts              # npm run doctor：只读环境体检
+│   ├── sideload-mac.ts        # npm run sideload:mac / unsideload:mac
+│   └── manifest.ts            # manifest.xml 离线检查（URL、图标存在与 PNG 尺寸）
 └── tests/                     # Vitest 单元测试与 UI 冒烟测试
 ```
 
@@ -167,9 +172,11 @@ PROXY_HTTPS=1 npm run proxy   # 复用 ~/.office-addin-dev-certs，监听 https:
 | `npm test` | 运行全部 Vitest 测试 |
 | `npm run build` | 类型检查 + 生产构建到 `dist/` |
 | `npm run preview` | 本地预览生产构建 |
-| `npm run certs` | 安装 Office 加载项本地 HTTPS 开发证书 |
+| `npm run doctor` | **只读**环境体检：Node、HTTPS 证书（存在/有效期/钥匙串 CA）、Word、`wef` 目录、`manifest.xml` 与图标、端口 3000/8787，并给出下一步 |
+| `npm run certs` | 安装 Office 加载项本地 HTTPS 开发证书（会弹系统授权，需手动运行） |
 | `npm run validate:manifest` | 用官方工具校验 `manifest.xml` |
-| `npm run sideload:word` / `sideload:stop` | 自动侧载到 Word 桌面版 / 停止 |
+| `npm run sideload:mac` / `unsideload:mac` | 把清单写入 / 移出 Word for Mac 的 `wef` 目录（只动 `office-ai-addin.manifest.xml`） |
+| `npm run sideload:word` / `sideload:stop` | 用 office-addin-debugging 自动侧载到 Word 桌面版 / 停止 |
 
 测试覆盖：SSE 增量解析与取消；三种协议的请求构造、流式解析、错误/取消处理；Registry 与连接器持久化（启用/复制/状态/代理地址）/校验；
 多会话存储（增删改、持久化恢复、流式不落盘、配额回收）；ChatController（多轮历史、附件、快捷动作回合、停止、重新生成、错误提示、写回）；
@@ -181,23 +188,26 @@ Markdown 解析与 **XSS 用例**（脚本/事件属性/`javascript:` 链接/表
 
 ## 在 Word 中侧载调试
 
-Office 要求加载项通过**受信任的 HTTPS** 提供。先安装开发证书（只需一次），然后启动开发服务器：
+Office 要求加载项通过**受信任的 HTTPS** 提供。`vite.config.ts` 与 `server/proxy.ts` 共用 `server/devCerts.ts`：
+`~/.office-addin-dev-certs/localhost.{key,crt}` 存在时以 HTTPS 启动，缺失时**自动回退 HTTP**（仅浏览器 Mock 调试可用）。
+证书目录可用 `OFFICE_ADDIN_DEV_CERTS_DIR` 覆盖。
+
+### macOS（Word for Mac）实测步骤
 
 ```bash
-npm run certs        # 生成并信任 ~/.office-addin-dev-certs 下的 localhost 证书
-npm run dev          # 现在是 https://localhost:3000
+npm run doctor                     # 0. 只读体检：看缺什么（不写文件、不弹窗、不启动 Word）
+npx office-addin-dev-certs install # 1. 仅首次：生成并信任证书（会弹钥匙串/管理员授权，需本人确认）
+npm run dev                        # 2. https://localhost:3000（终端会打印 "HTTPS dev server using certs …"）
+npm run sideload:mac               # 3. 写入 ~/Library/Containers/com.microsoft.Word/Data/Documents/wef/office-ai-addin.manifest.xml
 ```
+4. **重启 Word** → 打开任意文档 → “开始”选项卡的 **AI 助手** 按钮（或“插入 → 加载项 → 我的加载项”）。
+5. 需要经本地代理访问不支持 CORS 的服务商时，另开终端 `PROXY_HTTPS=1 npm run proxy`，并在面板中把代理地址设为
+   `https://localhost:8787`（Word for Mac 的 WebView 会拦截 https 页面访问 http 代理）。
 
-### macOS（Word for Mac）
-
-方式 A（推荐，自动）：`npm run sideload:word`
-
-方式 B（手动）：
-```bash
-mkdir -p ~/Library/Containers/com.microsoft.Word/Data/Documents/wef
-cp manifest.xml ~/Library/Containers/com.microsoft.Word/Data/Documents/wef/
-```
-重启 Word → 打开任意文档 → “开始”选项卡出现 **AI 助手** 按钮（或“插入 → 加载项 → 我的加载项”下拉中找到）。
+`sideload:mac` 的安全约定：只写一个独立文件名 `office-ai-addin.manifest.xml`；同名文件若属于其他加载项（`<Id>` 不同）则拒绝覆盖；
+`unsideload:mac` 只删除这一文件且校验 `<Id>`；从不改动 `wef` 中的其他清单，也不启动/关闭 Word。
+可用 `--wef-dir <dir>` 或环境变量 `OFFICE_ADDIN_WEF_DIR` 指定目标目录，`--dry-run` 只预览。
+备选：`npm run sideload:word`（office-addin-debugging，会自动启动 Word）。
 
 调试：在任务窗格中右键 → “检查元素”（需先执行
 `defaults write com.microsoft.Word OfficeWebAddinDeveloperExtras -bool true`）。
