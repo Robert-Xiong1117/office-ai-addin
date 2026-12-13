@@ -191,6 +191,8 @@ input[type='checkbox'], input[type='radio'] { width: auto; }
 .card-status.error { color: var(--danger); }
 .card-status.untested { color: var(--muted); }
 .card-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+/* Edit/duplicate/delete wrap as one group (never a lone button on its own line). */
+.card-actions-secondary { display: flex; gap: 2px; margin-left: auto; }
 .proxy-hint { font-size: 12px; }
 .switch input { cursor: pointer; }
 

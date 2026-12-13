@@ -163,21 +163,23 @@ function ConnectorCard({
             设为当前
           </button>
         )}
-        <button type="button" className="btn ghost sm" onClick={onEdit}>
-          编辑
-        </button>
-        <button type="button" className="btn ghost sm" aria-label={`复制 ${config.name}`} onClick={() => store.duplicate(config.id)}>
-          复制
-        </button>
-        {confirmDelete ? (
-          <button type="button" className="btn sm danger" onClick={() => store.remove(config.id)}>
-            确认删除
+        <span className="card-actions-secondary">
+          <button type="button" className="btn ghost sm" onClick={onEdit}>
+            编辑
           </button>
-        ) : (
-          <button type="button" className="btn ghost sm danger" aria-label={`删除 ${config.name}`} onClick={() => setConfirmDelete(true)}>
-            删除
+          <button type="button" className="btn ghost sm" aria-label={`复制 ${config.name}`} onClick={() => store.duplicate(config.id)}>
+            复制
           </button>
-        )}
+          {confirmDelete ? (
+            <button type="button" className="btn sm danger" onClick={() => store.remove(config.id)}>
+              确认删除
+            </button>
+          ) : (
+            <button type="button" className="btn ghost sm danger" aria-label={`删除 ${config.name}`} onClick={() => setConfirmDelete(true)}>
+              删除
+            </button>
+          )}
+        </span>
       </div>
     </article>
   );
