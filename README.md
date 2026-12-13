@@ -1,7 +1,8 @@
 # Office AI Addin — 多模型 AI 文档助手（Office.js Taskpane）
 
-在 Word 侧边栏中接入多个大模型（OpenAI 兼容 / Anthropic Claude / Google Gemini），读取选区或全文，
-流式生成润色、翻译、总结、续写、审阅等结果，**先预览、再一键应用**到文档（替换选区 / 插入后方 / 添加批注）。
+在 Word 侧边栏中提供**多轮聊天窗口**，接入多个大模型连接器（OpenAI / Claude / Gemini / DeepSeek / 阿里百炼 /
+OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文作为上下文，流式生成润色、翻译、总结、续写、审阅等结果，
+并在每条回答下**一键写回**文档（替换选区 / 插入后方 / 添加批注）。自带**本地轻量 CORS 代理**，解决 Office WebView 跨域问题。
 首期打通 Word，Excel / PowerPoint 已有适配接口与基础实现。
 
 技术栈：TypeScript · React 19 · Vite · Vitest · Office.js（`@types/office-js`）· XML manifest。运行时依赖仅 `react` / `react-dom`。
@@ -21,8 +22,10 @@
 │   │   ├── anthropic.ts       #   Anthropic Messages API
 │   │   ├── gemini.ts          #   Google Gemini streamGenerateContent
 │   │   ├── registry.ts        #   ProviderRegistry：协议 → 实现，可运行时扩展
-│   │   ├── configStore.ts     #   配置持久化（KeyValueStorage 抽象，默认 localStorage）+ 校验
-│   │   └── presets.ts         #   常用供应商模板（不含任何密钥）
+│   │   ├── configStore.ts     #   连接器持久化（启用/复制/状态/代理地址）+ 校验
+│   │   ├── connectivity.ts    #   连通性测试、模型列表拉取与解析、错误分类（401/404/CORS/超时…）
+│   │   ├── proxy.ts           #   本地代理客户端：按连接器模式改写 fetch、代理健康检查
+│   │   └── presets.ts         #   8 个供应商预设（不含任何密钥）
 │   ├── office/                # Office 宿主适配层
 │   │   ├── types.ts           #   OfficeDocumentAdapter 接口与能力声明
 │   │   ├── word.ts            #   WordDocumentAdapter（Word.run，可注入 runner 便于测试）
@@ -30,16 +33,28 @@
 │   │   ├── powerpoint.ts      #   PowerPointDocumentAdapter（Common API 读写选区，占位）
 │   │   ├── mock.ts            #   MockDocumentAdapter（浏览器独立调试）
 │   │   └── detect.ts          #   宿主检测 + 适配器工厂（无 Office/超时自动回退 Mock）
-│   ├── core/                  # 文档 AI 编排与动作引擎
+│   ├── core/                  # 文档 AI 编排、多轮对话与动作引擎
 │   │   ├── actions.ts         #   快捷动作定义与 ActionRegistry（润色/总结/翻译/续写/审阅/自定义）
 │   │   ├── prompt.ts          #   上下文渲染、消息组装、输出清洗
-│   │   └── assistant.ts       #   DocumentAssistant：取上下文 → 流式生成 → 预览 → 应用
+│   │   ├── assistant.ts       #   DocumentAssistant：取上下文 / 写回文档（按宿主能力）
+│   │   ├── conversations.ts   #   ConversationStore：多会话 + 消息历史持久化（KeyValueStorage 抽象）
+│   │   ├── chat.ts            #   ChatController：发送 / 快捷动作回合 / 停止 / 重新生成 / 附件 / 写回
+│   │   └── markdown.ts        #   零依赖安全 Markdown 解析（AST）+ 纯文本转换（写回文档用）
 │   └── ui/                    # Taskpane 侧边栏（适配 320–420px）
-│       ├── App.tsx            #   顶栏：模型切换 + 宿主标识（Live / Browser Mock）+ 设置
-│       ├── components/        #   SettingsPanel / AssistantPanel / MockDocumentPanel / HostBadge
-│       ├── useProviderStore.ts
-│       ├── styles.css         #   浅/深色自适应
+│       ├── App.tsx            #   顶栏：连接器 + 模型快速切换、宿主标识、连接器入口
+│       ├── components/
+│       │   ├── ChatPanel.tsx        # 聊天窗口：消息列表、快捷动作、附件、输入框、停止
+│       │   ├── MessageItem.tsx      # 单条消息：Markdown、模型标识、复制/重新生成/应用到文档
+│       │   ├── ConversationList.tsx # 历史会话：切换、重命名、删除
+│       │   ├── Markdown.tsx         # 用 React 元素渲染 AST（无 innerHTML），代码块一键复制
+│       │   ├── ConnectorPanel.tsx   # 连接器卡片列表 + 本地代理设置
+│       │   ├── ConnectorEditor.tsx  # 新增/编辑表单、拉取模型（可筛选）、测试连接
+│       │   └── HostBadge / MockDocumentPanel
+│       ├── hooks.ts           #   store 订阅、剪贴板（含 WebView 兜底）
+│       ├── styles.css         #   浅/深色自适应，窄屏布局
 │       └── main.tsx           #   启动：检测宿主 → 创建适配器 → 渲染
+├── server/
+│   └── proxy.ts               # 本地 CORS 代理（仅 Node 内置模块，node 直接运行 TS）
 └── tests/                     # Vitest 单元测试与 UI 冒烟测试
 ```
 
@@ -49,36 +64,105 @@
 | --- | --- |
 | 接入新的协议（如 Azure OpenAI、Bedrock） | 继承 `BaseProvider` 实现 `buildRequest` / `parseEvent`，`defaultRegistry.register(kind, factory)` |
 | 新增同协议供应商（如 Moonshot、智谱） | 只需在 `presets.ts` 加模板，或在设置中选“Custom”填 Base URL |
-| 新增快捷动作 | `assistant.actions.register({...})`，或加到 `BUILTIN_ACTIONS` |
+| 新增快捷动作（自动出现在聊天窗口快捷栏） | `assistant.actions.register({...})`，或加到 `BUILTIN_ACTIONS` |
+| 新协议的模型列表 / 连通性测试 | `connectivity.ts` 的 `modelsEndpoint` 与 `parseModelList` 各加一个分支 |
 | 支持新宿主 | 实现 `OfficeDocumentAdapter`，加入 `detect.ts` 的 `HOST_MAP` / `ADAPTER_FACTORIES` |
-| 换配置存储（如 Office roamingSettings / 加密存储） | 实现 `KeyValueStorage` 传给 `ProviderConfigStore` |
+| 换配置 / 会话存储（如 Office roamingSettings / IndexedDB / 加密存储） | 实现 `KeyValueStorage` 传给 `ProviderConfigStore` / `ConversationStore` |
 
-UI 只依赖 `DocumentAssistant` 与 `OfficeDocumentAdapter.capabilities`，按能力自动禁用不支持的应用方式。
+UI 只依赖 `ChatController`（内部使用 `DocumentAssistant`）与 `OfficeDocumentAdapter.capabilities`，按宿主能力自动禁用不支持的写回方式。
 
 ## 快速开始
 
-需要 Node.js ≥ 20。
+需要 Node.js ≥ 22.18（本地代理直接用 Node 运行 TypeScript）。
 
 ```bash
 npm install
 npm run dev          # http://localhost:3000 （已安装开发证书时自动使用 https）
+npm run dev:proxy    # 同上，并在同一进程中启动本地 CORS 代理（http://127.0.0.1:8787）
 ```
 
 直接用浏览器打开 `http://localhost:3000`：Office.js 检测不到宿主，会自动进入 **Browser Mock** 模式，
-页面下方出现可编辑的“模拟文档”。在里面选中文字 → 点“润色/翻译…” → 预览 → “替换选区”，即可完整体验编辑闭环。
+页面下方出现可编辑的“模拟文档”。在里面选中文字 → 点聊天窗口下方的“润色 / 翻译…” → 在回答下点“替换选区”，即可完整体验编辑闭环。
 
-首次打开会进入“模型配置”：选择预设（OpenAI / Claude / Gemini / DeepSeek / Qwen / OpenRouter / Ollama / 自定义），
-填写 API Key 与模型 ID 后保存。配置（含 Key）**仅保存在本机浏览器 localStorage**，代码中没有任何硬编码密钥。
+首次打开会进入“模型连接器”：选择预设、填写 API Key 后可**测试连接**、**拉取模型**再保存。
+配置（含 Key）**仅保存在本机浏览器 localStorage**，代码中没有任何硬编码密钥。
 
-> 提示：浏览器直连各家 API 依赖其 CORS 策略。OpenAI、Anthropic（已带 `anthropic-dangerous-direct-browser-access` 头）、
-> Gemini、DeepSeek、OpenRouter 一般可直连；若某服务不允许跨域，可在 Base URL 填写自建代理/网关地址。
-> Ollama 本地使用需设置 `OLLAMA_ORIGINS=*`（或包含加载项域名）。
+## 多轮聊天窗口
+
+| 能力 | 说明 |
+| --- | --- |
+| 多会话 | 顶部 ☰ 打开历史会话：切换、重命名、删除；“＋ 新建”创建会话，“清空”清除当前会话消息（二次确认，不依赖 Office WebView 中被禁用的 `confirm`）。会话与消息持久化在 `localStorage`（键 `office-ai-addin.conversations.v1`），首条消息自动作为标题，最多保留 50 个会话，配额不足时自动丢弃最旧会话。 |
+| 消息 | 用户 / AI 角色、每条回答标注 **连接器 · 模型**、生成中 / 已停止 / 出错状态、token 用量；“停止生成”保留已生成内容；最后一条回答支持“重新生成”，出错时为“重试”；“复制”复制原始 Markdown。 |
+| Markdown | 自研零依赖解析器：标题、粗体/斜体/删除线、有序/无序/嵌套列表、引用、行内代码、带“复制”按钮的代码块、表格（含对齐）、分隔线、链接。渲染**只生成 React 元素、从不使用 `innerHTML`**：模型输出中的 `<script>`、`<img onerror>` 等 HTML 一律按文本显示；链接仅允许 `http/https/mailto`（拦截 `javascript:`、`data:` 等），并带 `rel="noopener noreferrer"`。流式输出中未闭合的代码块也能正常显示。 |
+| 键盘与滚动 | Enter 发送、Shift+Enter 换行（输入法组字时不误发）；流式输出自动跟随到底部，用户向上滚动后不再抢滚动条，发送新消息时恢复跟随。 |
+| 文档上下文 | “+ 选区（N 字）”/“+ 全文”把当前选区或全文快照挂为附件（显示字数、截断提示，可单独移除），附件随该回合保存，可在消息中展开查看。较早回合的附件会被截短以节省 token，最新回合完整发送。 |
+| 快捷动作 | 润色 / 总结 / 翻译（可选目标语言）/ 续写 / 审阅 作为对话回合运行，自动附带所需上下文（选区 + 前后文或全文），流式输出到聊天窗口。 |
+| 写回文档 | 每条回答下方“替换选区 / 插入后方 / 添加批注”，按宿主能力启用（不支持时置灰并提示），快捷动作的建议方式高亮；结果以内联状态反馈（✓ 已替换选区 / 失败原因）。普通对话回答会先转为纯文本（去除 Markdown 标记）再写入。 |
+
+## 模型连接器
+
+点击顶栏 ⚙ 打开“模型连接器”。每个连接器是一张卡片：状态点（已连接 / 异常 / 未测试）、当前模型、直连 / 代理徽标、Key 掩码，
+以及“测试连接 / 拉取模型 / 设为当前 / 编辑 / 复制 / 启用开关 / 删除”。聊天窗口顶栏可快速切换**已启用**的连接器与其模型。
+
+| 预设 | 协议 | 默认 Base URL | 说明 |
+| --- | --- | --- | --- |
+| OpenAI | OpenAI 兼容 | `https://api.openai.com/v1` | |
+| Anthropic Claude | Anthropic Messages | `https://api.anthropic.com` | 已带 `anthropic-dangerous-direct-browser-access` 头，可直连 |
+| Google Gemini | Gemini | `https://generativelanguage.googleapis.com/v1beta` | Key 走 `x-goog-api-key` 头，不进 URL |
+| DeepSeek | OpenAI 兼容 | `https://api.deepseek.com/v1` | |
+| 阿里百炼 / 通义千问 | OpenAI 兼容 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 国际站用 `dashscope-intl`；默认“经本地代理” |
+| OpenRouter | OpenAI 兼容 | `https://openrouter.ai/api/v1` | |
+| Ollama（本地） | Ollama | `http://localhost:11434/v1` | 无需 Key；直连需 `OLLAMA_ORIGINS=*`，或使用代理 |
+| 自定义 | OpenAI 兼容 | 自填 | vLLM、LM Studio、Moonshot、智谱、One API 等 |
+
+配置项：名称、协议类型、Base URL、API Key（可选）、默认模型与可用模型列表、连接模式（直连 / 经本地代理）、温度、最大输出 Token、系统提示词。
+
+- **测试连接**：调用各协议的模型列表接口（不消耗 token），返回“连接成功 · 延迟 ms · N 个模型”，若当前模型不在列表中会给出警告；
+  OpenAI 兼容网关没有 `/models` 时自动退化为 1 token 的对话探测。失败时给出分类：鉴权失败（401/403）、模型或路径不存在（404）、
+  请求过于频繁（429）、服务端错误（5xx）、请求超时、网络不可达、**疑似 CORS 跨域拦截**、本地代理不可用、配置无效，并附处理建议。
+- **拉取模型**：OpenAI 兼容 `GET /models`、Anthropic `GET /v1/models`、Gemini `GET /v1beta/models`（仅保留支持 `generateContent` 的模型）、
+  Ollama `GET /api/tags`。拉取结果可筛选、点击选为默认模型，也可直接手动输入模型 ID。
+- 直连测试或对话出现 CORS / 网络受阻时，卡片和聊天错误中会提示 **“切换为本地代理”**，一键切换。
+
+## 本地 CORS 代理
+
+Office 任务窗格是浏览器 WebView，受 CORS 限制；部分服务（如 DashScope、自建网关、Ollama 默认配置）不返回跨域头。
+`server/proxy.ts` 是一个只用 Node 内置模块的轻量代理：
+
+```bash
+npm run proxy                 # http://127.0.0.1:8787   （单独运行）
+npm run dev:proxy             # 与 Vite 开发服务器一起启动
+PROXY_HTTPS=1 npm run proxy   # 复用 ~/.office-addin-dev-certs，监听 https://localhost:8787
+```
+
+然后在连接器中选择“经本地代理”，并在“本地 CORS 代理”区域确认地址后点“检测代理”。
+前端会把请求发到 `{代理地址}/proxy`，真实目标放在 `x-target-url` 请求头中；方法、请求头（含鉴权）、请求体原样转发，响应（含 SSE / chunked 流）逐块透传。
+
+> Word for Mac 的 WebView 会拦截 https 页面访问 http 地址，请使用 `PROXY_HTTPS=1`（先 `npm run certs`），并把代理地址设为 `https://localhost:8787`。
+
+| 环境变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `PROXY_PORT` | `8787` | 端口 |
+| `PROXY_HOST` | `127.0.0.1` | 只允许 `127.0.0.1` / `localhost` / `::1`，其他地址拒绝启动 |
+| `PROXY_ALLOWED_ORIGINS` | `http(s)://localhost:3000`、`http(s)://127.0.0.1:3000` | 允许调用代理的页面来源，逗号分隔；`*` 表示任意（不推荐）。生产部署时加入加载项的实际域名 |
+| `PROXY_ALLOWED_HOSTS` | （空 = 不限） | 可选的上游主机白名单，如 `api.deepseek.com,*.aliyuncs.com` |
+| `PROXY_HTTPS` | 关 | `1` 时使用 Office 开发证书提供 https |
+
+安全边界：
+
+- **仅监听回环地址**，局域网无法访问；不在白名单中的浏览器来源返回 403（防止任意网页把它当作跳板）。
+- **仅转发 `http:` / `https:` 目标**，拒绝 `file:`、`data:` 等协议、带用户名密码的 URL，以及指向代理自身的循环请求；请求体上限 20 MB。
+- **日志只记录方法、目标的 origin + path、状态码与耗时**：不记录请求头、请求体和查询串，API Key 永不落日志（测试中有断言）。
+- 不转发 `Cookie` / `Origin` / `Referer` / `Sec-*` 等浏览器头，不回传上游的 `Set-Cookie`，CORS 头由代理自行设置；支持 Chrome/Edge 的 Private Network Access 预检。
+- **取消传播**：浏览器中点“停止生成”或断开连接时，代理立即中止上游请求；上游无响应头超过 60 秒返回 504。代理自身产生的错误带 `x-proxy-error` 头，前端据此区分“代理问题”和“服务商返回的错误”。
 
 ## 常用命令
 
 | 命令 | 说明 |
 | --- | --- |
 | `npm run dev` | 启动 Vite 开发服务器（端口 3000） |
+| `npm run dev:proxy` | 开发服务器 + 本地 CORS 代理 |
+| `npm run proxy` | 单独启动本地 CORS 代理（127.0.0.1:8787） |
 | `npm run typecheck` | TypeScript 类型检查（`tsc --noEmit`） |
 | `npm test` | 运行全部 Vitest 测试 |
 | `npm run build` | 类型检查 + 生产构建到 `dist/` |
@@ -87,9 +171,13 @@ npm run dev          # http://localhost:3000 （已安装开发证书时自动�
 | `npm run validate:manifest` | 用官方工具校验 `manifest.xml` |
 | `npm run sideload:word` / `sideload:stop` | 自动侧载到 Word 桌面版 / 停止 |
 
-测试覆盖：SSE 增量解析；三种协议的请求构造、流式解析、错误/取消处理；Registry 与配置持久化/校验；
-Mock 适配器；基于伪造 `Word.run` 对象模型的 Word 适配器（读取/替换/插入/批注/能力检测）；宿主检测；
-编排引擎（上下文组装、历史、错误、取消、应用）；以及 App 级冒烟测试（配置模型 → 选区润色 → 预览编辑 → 应用到文档）。
+测试覆盖：SSE 增量解析与取消；三种协议的请求构造、流式解析、错误/取消处理；Registry 与连接器持久化（启用/复制/状态/代理地址）/校验；
+多会话存储（增删改、持久化恢复、流式不落盘、配额回收）；ChatController（多轮历史、附件、快捷动作回合、停止、重新生成、错误提示、写回）；
+Markdown 解析与 **XSS 用例**（脚本/事件属性/`javascript:` 链接/表格与代码块中的 HTML）；各协议模型列表解析、连通性测试与错误分类
+（401/403/404/429/5xx/超时/CORS/本地服务/代理错误）；**本地代理**（真实 socket：转发、SSE 逐块透传、客户端取消中止上游、非法协议/来源/超大请求/循环拦截、
+日志与错误不泄露 Key、主机白名单、拒绝非回环绑定、端到端 provider → 代理 → 上游）；以及聊天窗口与连接器面板的 UI 交互测试
+（Enter/Shift+Enter、Markdown 渲染、快捷动作写回与内联反馈、附件挂载与移除、停止/滚动跟随/重新生成、会话管理、顶栏切换、
+测试连接 → CORS 提示 → 切换代理、拉取并筛选模型、复制/禁用/删除、代理健康检查）。
 
 ## 在 Word 中侧载调试
 
@@ -138,9 +226,11 @@ cp manifest.xml ~/Library/Containers/com.microsoft.Word/Data/Documents/wef/
 
 ## 安全说明
 
-- 仓库与构建产物中不包含任何 API Key；Key 由用户在设置面板中填写，仅存本机。
-- 设置面板中 Key 默认以密码框显示，列表中只展示掩码。
-- Gemini Key 通过 `x-goog-api-key` 请求头发送，不出现在 URL 中。
+- 仓库与构建产物中不包含任何 API Key；Key 由用户在连接器面板中填写，仅存本机。
+- Key 默认以密码框显示，卡片上只展示掩码。
+- Gemini Key 通过 `x-goog-api-key` 请求头发送，不出现在 URL 中（模型列表接口同样如此）。
+- 聊天中的 Markdown 不使用 `innerHTML` 渲染，链接协议白名单，杜绝模型输出导致的 XSS。
+- 本地代理只监听本机、限制来源与协议、不记录密钥（见上文“本地 CORS 代理”）。
 - 生产环境若需团队共享密钥，建议通过自建网关代理请求，而不要把密钥下发给客户端。
 
 ## 后续迭代建议
@@ -148,7 +238,8 @@ cp manifest.xml ~/Library/Containers/com.microsoft.Word/Data/Documents/wef/
 - **Word 能力深化**：修订模式（Track Changes）写回、保留格式的 HTML/OOXML 插入、按段落差异对比预览。
 - **长文档**：分块摘要 / map-reduce、Token 预算与截断策略可配置化。
 - **Excel / PowerPoint**：公式解释与生成、表格清洗；幻灯片大纲生成、整套演示文稿读取（PowerPointApi 1.4+）。
-- **Provider**：工具调用 / 结构化输出、多模态（图片）、模型列表自动拉取、请求重试与限流、用量统计。
+- **Provider**：工具调用 / 结构化输出、多模态（图片）、请求重试与限流、用量统计与费用估算、Azure OpenAI / Bedrock 协议。
+- **聊天**：会话搜索与导出（Markdown / Word）、回答对比（多模型并行）、消息编辑后重发、长会话自动摘要压缩、IndexedDB 存储大附件。
 - **安全**：Key 加密存储（WebCrypto + 用户口令）或企业网关模式；Office `roamingSettings` 跨设备同步（非密钥项）。
 - **体验**：提示词模板管理、动作自定义 UI、多语言界面、Fluent UI 组件化、键盘快捷键。
 - **工程**：E2E（Playwright + Office Online）、CI（typecheck/test/build/manifest 校验）、统一 JSON manifest（Teams/Outlook 统一清单）。

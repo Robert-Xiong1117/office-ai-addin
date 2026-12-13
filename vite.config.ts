@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+import { optionsFromEnv, startProxy, type RunningProxy } from './server/proxy.ts';
 import react from '@vitejs/plugin-react';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -20,10 +21,28 @@ function devHttps() {
   return undefined;
 }
 
-export default defineConfig(({ command, isPreview }) => {
+/** `vite --mode proxy` (npm run dev:proxy) also starts the local CORS proxy alongside the dev server. */
+function localProxyPlugin(): Plugin {
+  let running: RunningProxy | undefined;
+  return {
+    name: 'office-ai-local-proxy',
+    apply: 'serve',
+    async configureServer(server) {
+      try {
+        running = await startProxy(optionsFromEnv());
+        server.config.logger.info(`  ➜  AI proxy: ${running.url}`);
+      } catch (e) {
+        server.config.logger.warn(`  ➜  AI proxy not started: ${(e as Error).message}`);
+      }
+      server.httpServer?.once('close', () => void running?.close());
+    },
+  };
+}
+
+export default defineConfig(({ command, isPreview, mode }) => {
   const https = command === 'serve' || isPreview ? devHttps() : undefined;
   return {
-  plugins: [react()],
+  plugins: [react(), ...(mode === 'proxy' ? [localProxyPlugin()] : [])],
   server: { port: 3000, strictPort: true, https },
   preview: { port: 3000, strictPort: true, https },
   build: {

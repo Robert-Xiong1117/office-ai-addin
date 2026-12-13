@@ -36,7 +36,9 @@ export function createDefaultRegistry(): ProviderRegistry {
   return new ProviderRegistry()
     .register('openai-compatible', (c, f) => new OpenAICompatibleProvider(c, f))
     .register('anthropic', (c, f) => new AnthropicProvider(c, f))
-    .register('gemini', (c, f) => new GeminiProvider(c, f));
+    .register('gemini', (c, f) => new GeminiProvider(c, f))
+    // Ollama serves an OpenAI-compatible chat API under /v1.
+    .register('ollama', (c, f) => new OpenAICompatibleProvider(c, f));
 }
 
 export const defaultRegistry = createDefaultRegistry();

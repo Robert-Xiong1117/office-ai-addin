@@ -10,8 +10,14 @@ export interface ChatMessage {
   content: string;
 }
 
-/** Wire protocols we know how to speak. One protocol can serve many vendors. */
-export type ProviderKind = 'openai-compatible' | 'anthropic' | 'gemini';
+/**
+ * Wire protocols we know how to speak. One protocol can serve many vendors.
+ * `ollama` chats through Ollama's OpenAI-compatible `/v1` API but lists models via `/api/tags`.
+ */
+export type ProviderKind = 'openai-compatible' | 'anthropic' | 'gemini' | 'ollama';
+
+/** How requests reach the vendor: straight from the taskpane, or through the local CORS proxy. */
+export type ConnectionMode = 'direct' | 'proxy';
 
 export interface ProviderConfig {
   /** Stable local id (uuid-ish). */
@@ -31,6 +37,37 @@ export interface ProviderConfig {
   maxTokens?: number;
   /** Extra HTTP headers (e.g. OpenRouter HTTP-Referer). */
   extraHeaders?: Record<string, string>;
+  /** Models known to be available (fetched from the vendor or typed by the user). */
+  models?: string[];
+  /** Disabled connectors are kept but hidden from the chat switcher. Defaults to true. */
+  enabled?: boolean;
+  /** Defaults to `direct`. */
+  connectionMode?: ConnectionMode;
+  /** Preset this connector was created from (display only). */
+  presetId?: string;
+}
+
+/** Classified reason a connection test / request failed. */
+export type ConnectionErrorKind =
+  | 'auth'
+  | 'not_found'
+  | 'rate_limit'
+  | 'bad_request'
+  | 'server'
+  | 'cors'
+  | 'network'
+  | 'proxy_unavailable'
+  | 'timeout'
+  | 'invalid_config'
+  | 'unknown';
+
+/** Last known health of a connector, shown on its card. */
+export interface ConnectorStatus {
+  state: 'ok' | 'error' | 'untested';
+  latencyMs?: number;
+  errorKind?: ConnectionErrorKind;
+  message?: string;
+  testedAt?: number;
 }
 
 export interface ChatRequest {

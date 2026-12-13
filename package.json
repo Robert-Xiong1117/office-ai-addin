@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "vite",
     "dev-server": "vite",
+    "dev:proxy": "vite --mode proxy",
+    "proxy": "node server/proxy.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 3000",
     "typecheck": "tsc --noEmit",
@@ -37,6 +39,6 @@
     "dev_server_port": 3000
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.18"
   }
 }

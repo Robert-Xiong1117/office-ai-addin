@@ -34,3 +34,27 @@ describe('readSSE', () => {
     expect(out).toEqual(['你好', '世界']);
   });
 });
+
+describe('readSSE abort', () => {
+  it('cancels a pending read when aborted, even if the body never closes', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('data: one\n\n'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const ctrl = new AbortController();
+    const seen: string[] = [];
+    const done = (async () => {
+      for await (const ev of readSSE(body, ctrl.signal)) seen.push(ev.data);
+    })();
+    await new Promise((r) => setTimeout(r, 10));
+    ctrl.abort();
+    await done;
+    expect(seen).toEqual(['one']);
+    expect(cancelled).toBe(true);
+  });
+});

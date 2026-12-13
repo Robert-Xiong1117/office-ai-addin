@@ -75,16 +75,22 @@ export async function* readSSE(
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const parser = new SSEParser();
+  // Cancel the pending read on abort so "stop" is immediate even if the fetch
+  // implementation does not tear down the body stream itself.
+  const onAbort = () => void reader.cancel().catch(() => undefined);
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
     while (true) {
       if (signal?.aborted) return;
       const { value, done } = await reader.read();
+      if (signal?.aborted) return;
       if (done) break;
       for (const ev of parser.feed(decoder.decode(value, { stream: true }))) yield ev;
     }
     for (const ev of parser.feed(decoder.decode())) yield ev;
     for (const ev of parser.end()) yield ev;
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     reader.releaseLock();
   }
 }
