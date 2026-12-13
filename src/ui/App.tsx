@@ -55,17 +55,30 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
       <header className="topbar">
         {enabled.length ? (
           <div className="switcher">
-            <select aria-label="当前连接器" value={active?.id ?? ''} onChange={(e) => e.target.value && store.setActive(e.target.value)}>
+            <select
+              className="connector-select"
+              aria-label="当前连接器"
+              title={active ? `当前连接器：${active.name}` : '选择连接器'}
+              value={active?.id ?? ''}
+              onChange={(e) => e.target.value && store.setActive(e.target.value)}
+            >
               {!active && <option value="">选择连接器</option>}
               {enabled.map((p) => (
-                <option key={p.id} value={p.id}>
+                <option key={p.id} value={p.id} title={p.name}>
                   {p.name}
                 </option>
               ))}
             </select>
-            <select aria-label="当前模型" value={active?.model ?? ''} disabled={!active} onChange={(e) => active && store.setModel(active.id, e.target.value)}>
+            <select
+              className="model-select"
+              aria-label="当前模型"
+              title={active?.model ? `当前模型：${active.model}` : '当前模型'}
+              value={active?.model ?? ''}
+              disabled={!active}
+              onChange={(e) => active && store.setModel(active.id, e.target.value)}
+            >
               {modelOptions.map((m) => (
-                <option key={m} value={m}>
+                <option key={m} value={m} title={m}>
                   {m}
                 </option>
               ))}

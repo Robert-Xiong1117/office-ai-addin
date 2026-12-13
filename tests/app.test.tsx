@@ -320,6 +320,21 @@ describe('connector panel', () => {
     expect(store.getActive()?.name).toBe('DeepSeek');
     expect(within(screen.getByRole('combobox', { name: '当前连接器' })).queryByText('DeepSeek 副本')).toBeNull();
 
+    // A disabled card offers an explicit, clickable "enable and make current" action (not a greyed-out "设为当前").
+    expect(within(copy).queryByRole('button', { name: '设为当前' })).toBeNull();
+    expect(within(copy).getByText('已禁用')).toBeTruthy();
+    const enableBtn = within(copy).getByRole('button', { name: '启用并设为当前' }) as HTMLButtonElement;
+    expect(enableBtn.disabled).toBe(false);
+    expect(enableBtn.className).toContain('enable-activate');
+    expect(enableBtn.title).toBe('启用「DeepSeek 副本」并设为当前连接器');
+    fireEvent.click(enableBtn);
+    expect(store.list()[1].enabled).toBe(true);
+    expect(store.getActive()?.name).toBe('DeepSeek 副本');
+    expect(within(copy).queryByRole('button', { name: '启用并设为当前' })).toBeNull();
+    expect(within(copy).queryByText('已禁用')).toBeNull();
+    fireEvent.click(within(copy).getByRole('checkbox', { name: '启用 DeepSeek 副本' }));
+    expect(store.getActive()?.name).toBe('DeepSeek');
+
     fireEvent.click(within(copy).getByRole('button', { name: '删除 DeepSeek 副本' }));
     fireEvent.click(within(screen.getByRole('article', { name: '连接器 DeepSeek 副本' })).getByRole('button', { name: '确认删除' }));
     expect(screen.queryByRole('article', { name: '连接器 DeepSeek 副本' })).toBeNull();
@@ -361,5 +376,32 @@ describe('connector panel', () => {
     fireEvent.change(screen.getByLabelText('本地代理地址'), { target: { value: 'http://127.0.0.1:9999' } });
     fireEvent.click(screen.getByRole('button', { name: '检测代理' }));
     expect((await screen.findByText(/无法连接本地代理/)).textContent).toContain('npm run proxy');
+  });
+});
+
+describe('top bar connector switcher', () => {
+  it('shows full connector / model names as tooltips so narrow panes can truncate safely', () => {
+    const { store } = renderApp();
+    const long = store.upsert({ name: 'Anthropic Claude（公司账号 · 生产环境）', kind: 'anthropic', baseUrl: 'https://api.anthropic.com', apiKey: 'sk-ant-1', model: 'claude-sonnet-5-5-long-model-id' });
+    act(() => store.setActive(long.id));
+    const connector = screen.getByRole('combobox', { name: '当前连接器' }) as HTMLSelectElement;
+    const model = screen.getByRole('combobox', { name: '当前模型' }) as HTMLSelectElement;
+    expect(connector.className).toBe('connector-select');
+    expect(model.className).toBe('model-select');
+    expect(connector.title).toBe('当前连接器：Anthropic Claude（公司账号 · 生产环境）');
+    expect(model.title).toBe('当前模型：claude-sonnet-5-5-long-model-id');
+    expect((within(connector).getByRole('option', { name: 'Anthropic Claude（公司账号 · 生产环境）' }) as HTMLOptionElement).title).toBe('Anthropic Claude（公司账号 · 生产环境）');
+    expect(screen.getByTestId('host-badge').querySelector('.badge-label')?.textContent).toBe('Browser Mock');
+  });
+});
+
+describe('narrow taskpane styles', () => {
+  it('keeps disabled-card actions undimmed and gives the connector select more room at ~380px', async () => {
+    const { readFileSync } = await import('node:fs');
+    const css = readFileSync(`${__dirname}/../src/ui/styles.css`, 'utf8');
+    expect(css).not.toMatch(/\.connector-card\.disabled\s*\{[^}]*opacity/);
+    expect(css).toMatch(/\.connector-card\.disabled > header[^{]*\{ opacity/);
+    expect(css).toMatch(/\.switcher \.connector-select \{ flex: 3 1 0; \}/);
+    expect(css).toMatch(/@media \(max-width: 400px\)[\s\S]*\.topbar \.badge \.badge-label \{ display: none; \}/);
   });
 });

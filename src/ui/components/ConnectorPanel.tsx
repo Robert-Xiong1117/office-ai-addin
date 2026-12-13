@@ -118,9 +118,12 @@ function ConnectorCard({
     <article className={`connector-card ${active ? 'active' : ''} ${enabled ? '' : 'disabled'}`} aria-label={`连接器 ${config.name}`}>
       <header>
         <span className={`status-dot ${status.state}`} title={STATE_LABEL[status.state]} />
-        <strong className="grow ellipsis">{config.name}</strong>
+        <strong className="grow ellipsis" title={config.name}>
+          {config.name}
+        </strong>
         {active && <span className="badge badge-current">当前</span>}
         <span className={`badge ${proxy ? 'badge-proxy' : 'badge-direct'}`}>{proxy ? '代理' : '直连'}</span>
+        {!enabled && <span className="badge badge-disabled">已禁用</span>}
         <label className="switch" title={enabled ? '已启用' : '已禁用'}>
           <input type="checkbox" aria-label={`启用 ${config.name}`} checked={enabled} onChange={(e) => store.setEnabled(config.id, e.target.checked)} />
         </label>
@@ -158,11 +161,22 @@ function ConnectorCard({
         <button type="button" className="btn sm" disabled={!!busy} onClick={() => void loadModels()}>
           {busy === 'models' ? '拉取中…' : '拉取模型'}
         </button>
-        {!active && (
-          <button type="button" className="btn sm primary" onClick={() => store.setActive(config.id)}>
-            设为当前
-          </button>
-        )}
+        {!active &&
+          (enabled ? (
+            <button type="button" className="btn sm primary" onClick={() => store.setActive(config.id)}>
+              设为当前
+            </button>
+          ) : (
+            // A disabled connector is still actionable: one click re-enables it and makes it current.
+            <button
+              type="button"
+              className="btn sm enable-activate"
+              title={`启用「${config.name}」并设为当前连接器`}
+              onClick={() => store.setActive(config.id)}
+            >
+              启用并设为当前
+            </button>
+          ))}
         <span className="card-actions-secondary">
           <button type="button" className="btn ghost sm" onClick={onEdit}>
             编辑

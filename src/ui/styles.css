@@ -47,7 +47,10 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
   padding: 6px 8px; background: var(--surface); border-bottom: 1px solid var(--border);
 }
 .switcher { flex: 1; min-width: 0; display: flex; gap: 4px; }
-.switcher select { flex: 1 1 50%; min-width: 0; text-overflow: ellipsis; }
+.switcher select { min-width: 0; text-overflow: ellipsis; }
+/* Connector names ("Anthropic Claude …") tend to be longer than model ids: give them more room. */
+.switcher .connector-select { flex: 3 1 0; }
+.switcher .model-select { flex: 2 1 0; }
 .grow { flex: 1; min-width: 0; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -180,7 +183,12 @@ input[type='checkbox'], input[type='radio'] { width: auto; }
 .connector-list { display: flex; flex-direction: column; gap: 6px; }
 .connector-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
 .connector-card.active { border-color: var(--primary); }
-.connector-card.disabled { opacity: .6; }
+/* Dim only the informational parts of a disabled card: its actions stay fully clickable. */
+.connector-card.disabled { border-style: dashed; }
+.connector-card.disabled > header, .connector-card.disabled > .card-meta, .connector-card.disabled > .card-status { opacity: .6; }
+.badge-disabled { color: var(--muted); background: var(--bg); }
+.btn.enable-activate { border-color: var(--primary); color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, var(--surface)); }
+.btn.enable-activate:hover { background: var(--primary); color: #fff; }
 .connector-card header { display: flex; align-items: center; gap: 6px; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
 .status-dot.ok { background: var(--ok); }
@@ -225,6 +233,14 @@ input[type='checkbox'], input[type='radio'] { width: auto; }
 .comments { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .comments li { border-left: 3px solid #f0a020; padding: 4px 8px; background: var(--bg); border-radius: 4px; }
 .comments q { color: var(--muted); font-size: 11px; }
+
+/* Typical Word task pane width (~380px): tighten the top bar, collapse the host badge to its dot. */
+@media (max-width: 400px) {
+  .topbar { gap: 4px; padding: 6px; }
+  .switcher select { padding: 4px 5px; }
+  .topbar .badge { padding: 1px 4px; }
+  .topbar .badge .badge-label { display: none; }
+}
 
 /* Narrow task panes (≤ 360px) */
 @media (max-width: 360px) {

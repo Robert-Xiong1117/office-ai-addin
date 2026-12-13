@@ -16,7 +16,7 @@ export function HostBadge({ info }: { info: HostInfo }) {
       data-testid="host-badge"
     >
       <span className="dot" />
-      {live ? `Live · ${LABELS[info.host]}` : LABELS.mock}
+      <span className="badge-label">{live ? `Live · ${LABELS[info.host]}` : LABELS.mock}</span>
     </span>
   );
 }
