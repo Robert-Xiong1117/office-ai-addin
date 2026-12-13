@@ -131,7 +131,7 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
   const onApply = useCallback(
     async (turn: ChatTurn, mode: ApplyMode, explicitTrack?: boolean) => {
       const tracked = mode !== 'comment' && (explicitTrack ?? trackChanges);
-      const label = applyLabel(mode, tracked);
+      const label = applyLabel(mode, tracked, doc.host);
       setFeedback((f) => ({ ...f, [turn.id]: { kind: 'pending', text: `正在${label}…` } }));
       try {
         await controller.apply(turn, mode, { trackChanges: tracked });
@@ -141,7 +141,7 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
         setFeedback((f) => ({ ...f, [turn.id]: { kind: 'error', text: `${label}失败：${(e as Error).message}` } }));
       }
     },
-    [controller, trackChanges],
+    [controller, trackChanges, doc.host],
   );
 
   // Selection snapshot attached to the user turn that produced each assistant turn (diff fallback).
@@ -164,10 +164,10 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
       }
       const snapshot = snapshotsRef.current.get(turn.id);
       const preview: PreviewState = current.trim()
-        ? { original: current, source: 'selection', suggested: textForApply(turn) }
+        ? { original: current, source: 'selection', suggested: textForApply(turn, doc.host) }
         : snapshot
-          ? { original: snapshot, source: 'snapshot', suggested: textForApply(turn) }
-          : { original: '', source: 'empty', suggested: textForApply(turn) };
+          ? { original: snapshot, source: 'snapshot', suggested: textForApply(turn, doc.host) }
+          : { original: '', source: 'empty', suggested: textForApply(turn, doc.host) };
       setPreviews((p) => ({ ...p, [turn.id]: preview }));
     },
     [doc],
@@ -250,7 +250,7 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
       <div className="message-list" ref={listRef} onScroll={onScroll} data-testid="message-list">
         {!messages.length ? (
           <div className="chat-empty muted">
-            <p>向 AI 提问，或在文档中选中文字后点击下方快捷动作。</p>
+            <p>{doc.host === 'excel' ? '选择单元格后生成公式、清洗表格或解释数据。' : doc.host === 'powerpoint' ? '选择幻灯片或文字后提炼要点、生成讲稿或扩充大纲。' : '向 AI 提问，或在文档中选中文字后点击下方快捷动作。'}</p>
             <p>Enter 发送 · Shift+Enter 换行</p>
           </div>
         ) : (
@@ -262,6 +262,7 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
                 isLast={m.id === lastAssistantId}
                 busy={busy}
                 capabilities={caps}
+                host={doc.host}
                 feedback={feedback[m.id]}
                 trackChanges={trackChanges}
                 trackChangesPreferred={trackPref}
@@ -284,11 +285,11 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
               {a.label}
             </button>
           ))}
-          <select aria-label="目标语言" className="sm-select" value={language} onChange={(e) => setLanguage(e.target.value)} title="翻译目标语言">
+          {quickActions.some((a) => a.id === 'translate') && <select aria-label="目标语言" className="sm-select" value={language} onChange={(e) => setLanguage(e.target.value)} title="翻译目标语言">
             {LANGUAGES.map((l) => (
               <option key={l}>{l}</option>
             ))}
-          </select>
+          </select>}
         </div>
 
         <div className="attach-row">
@@ -297,7 +298,7 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
           </button>
           {caps.readDocument && (
             <button type="button" className="btn ghost sm" onClick={() => attach('document')} title="把文档全文快照作为上下文附件">
-              + 全文
+              {doc.host === 'excel' ? '+ 工作表' : doc.host === 'powerpoint' ? '+ 演示稿' : '+ 全文'}
             </button>
           )}
           {attachments.map((a) => {
@@ -331,6 +332,8 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors }: Props)
             {!trackSupported && <span className="muted">（不支持）</span>}
           </label>
         </div>
+        {doc.host === 'excel' && <small className="muted">支持公式、Markdown / TSV / JSON 表格。写入不超出选区；插入下方需要空白区域。</small>}
+        {doc.host === 'powerpoint' && <small className="muted">普通文本追加到当前页；JSON 或分页大纲新建幻灯片。讲稿写入文本框。</small>}
 
         {notice && (
           <div className="notice error" role="alert">

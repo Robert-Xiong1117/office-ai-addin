@@ -1,4 +1,4 @@
-import type { ApplyMode } from '../office/types';
+import type { ApplyMode, HostKind } from '../office/types';
 
 /** Which document text an action needs. `auto` = selection if any, else whole document. */
 export type ContextScope = 'selection' | 'document' | 'auto' | 'none';
@@ -111,4 +111,23 @@ export class ActionRegistry {
   list(): DocumentAction[] {
     return [...this.actions.values()];
   }
+}
+
+export function actionsForHost(host: HostKind): DocumentAction[] {
+  const action = (id: string, label: string, instruction: string, defaultApply: ApplyMode = 'insertAfter'): DocumentAction => ({
+    id, label, description: instruction, scope: 'auto', defaultApply, buildInstruction: () => instruction,
+  });
+  if (host === 'excel') return [
+    action('excel-formula', '生成公式', '根据选区地址、表头与数据生成一个 Excel 公式；只输出以 = 开头的单个公式，不要代码块或说明。'),
+    action('excel-clean', '清洗表格', '清理选区数据的空格与格式，保持行列顺序和表头，只输出 JSON 二维数组。不要生成公式。', 'replace'),
+    action('excel-explain', '解释数据', '解释数据趋势、异常与已有公式，明确区分观察与推断，输出简洁说明。', 'comment'),
+    BUILTIN_ACTIONS.find((a) => a.id === 'custom')!,
+  ];
+  if (host === 'powerpoint') return [
+    action('ppt-bullets', '提炼要点', '将内容提炼为适合当前幻灯片的 3–6 个简短要点，只输出要点。'),
+    action('ppt-script', '生成讲稿', '根据幻灯片内容生成自然流畅的口头讲稿，只输出讲稿。讲稿将作为文本框追加，非备注页。'),
+    action('ppt-outline', '扩充大纲', '扩充为多页幻灯片，只输出 JSON 数组，每项包含 title 字符串与 bullets 字符串数组。'),
+    BUILTIN_ACTIONS.find((a) => a.id === 'custom')!,
+  ];
+  return BUILTIN_ACTIONS;
 }

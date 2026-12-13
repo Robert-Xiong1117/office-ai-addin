@@ -1,7 +1,7 @@
 import { memo, useState } from 'react';
 import { describeRange } from '../../core/chunking';
 import type { ChatTurn, ContextAttachment } from '../../core/conversations';
-import type { ApplyMode, DocumentCapabilities } from '../../office/types';
+import type { ApplyMode, DocumentCapabilities, HostKind } from '../../office/types';
 import { useCopyFeedback } from '../hooks';
 import { DiffPreview, type DiffSource } from './DiffPreview';
 import { Markdown } from './Markdown';
@@ -39,8 +39,10 @@ const STATUS_LABELS: Record<string, string> = {
   error: '出错',
 };
 
-export function applyLabel(mode: ApplyMode, trackChanges?: boolean): string {
-  return trackChanges && mode !== 'comment' ? `以修订模式${APPLY_LABELS[mode]}` : APPLY_LABELS[mode];
+export function applyLabel(mode: ApplyMode, trackChanges?: boolean, host?: HostKind): string {
+  const labels = host === 'excel' ? { replace: '写入选区', insertAfter: '插入下方', comment: '批注首单元格' }
+    : host === 'powerpoint' ? { replace: '替换选中文字', insertAfter: '追加文本 / 新建页', comment: '添加批注' } : APPLY_LABELS;
+  return trackChanges && mode !== 'comment' ? `以修订模式${labels[mode]}` : labels[mode];
 }
 
 export interface ApplyFeedback {
@@ -49,6 +51,7 @@ export interface ApplyFeedback {
 }
 
 interface Props {
+  host?: HostKind;
   turn: ChatTurn;
   /** Last assistant turn of the conversation (regenerate is offered there). */
   isLast: boolean;
@@ -68,6 +71,7 @@ interface Props {
 }
 
 export const MessageItem = memo(function MessageItem({
+  host,
   turn,
   isLast,
   busy,
@@ -174,10 +178,10 @@ export const MessageItem = memo(function MessageItem({
                   type="button"
                   className={`btn sm ${mode === turn.suggestedApply ? 'primary' : ''} ${tracked ? 'tracked' : ''}`}
                   disabled={!supported || feedback?.kind === 'pending'}
-                  title={supported ? `将回答${applyLabel(mode, tracked)}` : `当前 Office 宿主不支持${APPLY_LABELS[mode]}`}
+                  title={supported ? `将回答${applyLabel(mode, tracked, host)}` : `当前 Office 宿主不支持${applyLabel(mode, false, host)}`}
                   onClick={() => onApply(turn, mode)}
                 >
-                  {APPLY_LABELS[mode]}
+                  {applyLabel(mode, false, host)}
                   {tracked && <span className="tracked-mark" aria-hidden="true">✎</span>}
                 </button>
               );

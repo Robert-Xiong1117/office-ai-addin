@@ -1,11 +1,13 @@
 import { ExcelDocumentAdapter } from './excel';
 import { MockDocumentAdapter } from './mock';
+import { MockExcelDocumentAdapter } from './mockExcel';
 import { PowerPointDocumentAdapter } from './powerpoint';
 import type { HostKind, OfficeDocumentAdapter } from './types';
 import { WordDocumentAdapter } from './word';
 
 export interface HostInfo {
   host: HostKind;
+  isMock?: boolean;
   /** Office platform (PC / Mac / OfficeOnline ...) when running inside Office. */
   platform?: string;
   /** Why we fell back to the mock, for display/debug. */
@@ -72,5 +74,8 @@ export function createDocumentAdapter(host: HostKind): OfficeDocumentAdapter {
 
 export async function initDocumentAdapter(office?: OfficeLike, timeoutMs?: number) {
   const info = await detectHost(office, timeoutMs);
+  if (info.host === 'mock' && typeof location !== 'undefined' && new URLSearchParams(location.search).get('mockHost') === 'excel') {
+    return { info: { host: 'excel' as const, isMock: true, reason: 'Browser Excel mock (no formula calculation)' }, adapter: new MockExcelDocumentAdapter() };
+  }
   return { info, adapter: createDocumentAdapter(info.host) };
 }
