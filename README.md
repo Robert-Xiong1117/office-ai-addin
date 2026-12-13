@@ -27,11 +27,12 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │   │   ├── proxy.ts           #   本地代理客户端：按连接器模式改写 fetch、代理健康检查
 │   │   └── presets.ts         #   8 个供应商预设（不含任何密钥）
 │   ├── office/                # Office 宿主适配层
-│   │   ├── types.ts           #   OfficeDocumentAdapter 接口、能力声明（含 trackChanges）、WriteOptions
-│   │   ├── word.ts            #   WordDocumentAdapter（Word.run，可注入 runner；修订模式写入并恢复原开关）
+│   │   ├── types.ts           #   OfficeDocumentAdapter 接口、能力声明（含 trackChanges / manageRevisions）、WriteOptions
+│   │   ├── revisions.ts       #   DocumentRevision / RevisionManager、结构化错误、Word TrackedChange（WordApi 1.6）实现
+│   │   ├── word.ts            #   WordDocumentAdapter（Word.run，可注入 runner；修订模式写入并恢复原开关；逐条修订管理）
 │   │   ├── excel.ts           #   ExcelDocumentAdapter（结构化读写、公式、相邻插入与批注）
 │   │   ├── powerpoint.ts      #   PowerPointDocumentAdapter（选区、整套文本大纲、文本框与新建页）
-│   │   ├── mock.ts            #   MockDocumentAdapter（浏览器独立调试，记录修订写入）
+│   │   ├── mock.ts            #   MockDocumentAdapter（浏览器独立调试，记录修订写入，支持逐条接受/拒绝）
 │   │   └── detect.ts          #   宿主检测 + 适配器工厂（无 Office/超时自动回退 Mock）
 │   ├── core/                  # 文档 AI 编排、多轮对话与动作引擎
 │   │   ├── actions.ts         #   快捷动作定义与 ActionRegistry（润色/总结/翻译/续写/审阅/自定义）
@@ -41,14 +42,17 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │   │   ├── chat.ts            #   ChatController：发送 / 快捷动作回合 / 停止 / 重新生成 / 附件（含长文分段）/ 写回
 │   │   ├── diff.ts            #   零依赖文本 Diff（Myers，段落/词/字三级、中英文混排、复杂度上限）
 │   │   ├── chunking.ts        #   长文档结构感知分块、首尾窗口、Token 粗估与上下文预算
+│   │   ├── mapReduce.ts       #   长文档跨分段 Map-Reduce：并发/重试/取消/递归归约/进度回调、写入会话
 │   │   └── markdown.ts        #   零依赖安全 Markdown 解析（AST）+ 纯文本转换（写回文档用）
 │   └── ui/                    # Taskpane 侧边栏（适配 320–420px）
-│       ├── App.tsx            #   顶栏：连接器 + 模型快速切换、宿主标识、连接器入口
+│       ├── App.tsx            #   顶栏：连接器 + 模型快速切换、宿主标识、连接器入口；对话 / 长文汇总 / 修订审阅 标签
 │       ├── components/
 │       │   ├── ChatPanel.tsx        # 聊天窗口：消息列表、快捷动作、附件、输入框、停止
 │       │   ├── MessageItem.tsx      # 单条消息：Markdown、模型标识、复制/重新生成/对比差异/应用到文档
 │       │   ├── DiffPreview.tsx      # 写回前差异对比预览（红删绿增、+N / -M 字、修订替换/直接替换/取消）
 │       │   ├── LongContentPicker.tsx # 超长全文/选区的分段挂载选择（第 i/N 段、首尾摘要窗口、预算）
+│       │   ├── MapReducePanel.tsx   # 长文汇总：模板/自定义提示词、预算与并发、分段进度、可折叠中间结果、取消、写回
+│       │   ├── RevisionPanel.tsx    # 修订审阅：新增/删除样式、作者与时间、单条接受/拒绝、全部接受/拒绝、刷新
 │       │   ├── ConversationList.tsx # 历史会话：切换、重命名、删除
 │       │   ├── Markdown.tsx         # 用 React 元素渲染 AST（无 innerHTML），代码块一键复制
 │       │   ├── ConnectorPanel.tsx   # 连接器卡片列表 + 本地代理设置
@@ -57,6 +61,7 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │       ├── hooks.ts           #   store 订阅、剪贴板（含 WebView 兜底）
 │       ├── preferences.ts     #   界面偏好（修订开关、上下文预算）安全持久化，localStorage 异常时降级为内存
 │       ├── styles.css         #   浅/深色自适应，窄屏布局
+│       ├── tools.css          #   长文汇总 / 修订审阅面板与标签栏样式（380px 窄屏）
 │       └── main.tsx           #   启动：检测宿主 → 创建适配器 → 渲染
 ├── server/
 │   ├── proxy.ts               # 本地 CORS 代理（仅 Node 内置模块，node 直接运行 TS）
@@ -144,6 +149,25 @@ PowerPoint「追加文本 / 新建页」将普通文字写入当前页文本框�
 - 挂载全文或选区时给出字符数与粗略 Token 估算（中日韩字符≈1 token、其他文本≈4 字符/token）。
 - 文本超过单次预算（默认 12,000 字，可选 4k / 8k / 12k / 20k / 32k，偏好持久化）时不会直接整段塞给模型，而是弹出分段选择：按标题（Markdown `#`、“第X章”、“一、”、“1.2 …”等）与段落边界做结构感知分块；单段超长时优先在句末切分，必要时硬切，但**绝不劈开 Unicode 代理对**。
 - 可选择「第 i/N 段」（显示起始标题、字数、≈Token）或「首尾摘要窗口」（开头约 60% + 结尾约 40%，中间以“中间省略 N 字”标注）。附件徽标显示如“全文 · 第 2/5 段 · 11,980 / 58,000 字”，发送给模型时会附带【挂载范围】说明，提醒模型未提供部分不要臆测。全文读取上限为 2,000,000 字。
+
+### 长文档 Map-Reduce 自动汇总
+
+顶栏下方切换到「长文汇总」标签（或在“+ 全文”弹出的分段选择中点「Map-Reduce 全文汇总」）即可对整篇文档逐段处理并自动合成：
+
+- **任务模板**：全局摘要、关键要点 / 行动项、全文问题审阅，或自定义 Map / Reduce 提示词。
+- **Map 阶段**：复用结构感知分块（分段预算与“长文档分段挂载”共用偏好），用当前激活的连接器逐段请求；并发度可选 1（顺序）/ 2（默认）/ 3 / 4，避免触发限流。单段失败会按退避重试（默认 1 次），仍失败则跳过并在最终结果中注明，全部失败时报错。
+- **Reduce 阶段**：按原文顺序汇总各段结果送入最终合成请求；若中间结果仍超过预算，会分组递归归约（每轮分组至少两项，保证收敛），并有轮次上限（默认 4 轮）——到达上限时按比例截断中间结果后完成最终合成并给出提示，杜绝死循环。
+- **可观测 / 可控**：进度条与“Map 阶段：已完成 k/N 段 / Reduce 阶段：第 r 轮”实时显示，每个分段显示 等待 / 处理中 / 重试中 / 完成 / 失败 状态，可展开查看中间结果；「取消」通过 `AbortSignal` 立即中止进行中的请求、不再发起后续分段。
+- **输出**：最终结果自动写入当前聊天会话（可在会话中继续追问，或用消息上的“插入后方 / 替换选区 / 添加批注”写回），面板内也可一键「插入到文档」（遵循“修订模式写入”偏好）。
+- 引擎 `runMapReduce()`（`src/core/mapReduce.ts`）只依赖 `complete()`，可脱离 UI 单独使用与测试。
+
+### Word 逐条修订审阅（接受 / 拒绝）
+
+「修订审阅」标签列出当前文档所有待处理修订：新增（绿色下划线）/ 删除（红色删除线）/ 格式等其他变更分色显示，并展示作者、时间与摘要；每条可单独「接受 / 拒绝」，顶部支持「全部接受 / 全部拒绝 / 刷新」并给出操作反馈（含处理条数）。
+
+- 适配器可选能力：`capabilities.manageRevisions` + `listRevisions()` / `acceptRevision(id)` / `rejectRevision(id)` / `acceptAllRevisions()` / `rejectAllRevisions()`（`src/office/revisions.ts` 中的 `supportsRevisions()` 统一判断）。
+- Word：基于 WordApi 1.6 `body.getTrackedChanges()`、`TrackedChange.accept()/reject()`、`TrackedChangeCollection.acceptAll()/rejectAll()`。修订 id 由序号 + 类型/作者/文本指纹组成，文档在两次操作间变化时返回 `RevisionNotFoundError`（提示刷新）而不会误处理其他修订。宿主不支持 WordApi 1.6 时抛出结构化 `RevisionsUnsupportedError`（`code: 'REVISIONS_UNSUPPORTED'`、`requirement: 'WordApi 1.6'`），面板显示明确提示而不崩溃。
+- Browser Mock：修订模式写入产生的“替换”拆为一条删除 + 一条插入（与 Word 一致）。接受插入保留新文本、拒绝插入回滚新文本；接受删除保持删除、拒绝删除在原位置恢复原文；其余修订位置与选区同步平移，模拟文档与面板实时更新。
 
 ## 模型连接器
 
@@ -311,8 +335,8 @@ npm run sideload:mac -- --wef-dir "$HOME/Library/Containers/com.microsoft.Powerp
 
 ## 后续迭代建议
 
-- **Word 能力深化**：保留格式的 HTML/OOXML 插入、按修订逐条接受/拒绝、批注线程回复。
-- **长文档**：基于已有分块的 map-reduce 全文摘要、多段同时挂载、按模型上下文窗口自动推荐预算。
+- **Word 能力深化**：保留格式的 HTML/OOXML 插入、修订定位跳转（选中修订所在范围）、批注线程回复。
+- **长文档**：多段同时挂载、按模型上下文窗口自动推荐预算、Map-Reduce 结果按分段溯源与断点续跑。
 - **Excel / PowerPoint**：图表、格式保留与表格对象；幻灯片主题布局、备注页、分组形状和表格内容读取。
 - **Provider**：工具调用 / 结构化输出、多模态（图片）、请求重试与限流、用量统计与费用估算、Azure OpenAI / Bedrock 协议。
 - **聊天**：会话搜索与导出（Markdown / Word）、回答对比（多模型并行）、消息编辑后重发、长会话自动摘要压缩、IndexedDB 存储大附件。

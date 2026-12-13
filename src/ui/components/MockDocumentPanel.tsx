@@ -57,11 +57,11 @@ export function MockDocumentPanel({ adapter }: { adapter: MockDocumentAdapter })
                   <li key={r.id}>
                     <button type="button" className="revision" title="在文档中选中该修订插入的文本" onClick={() => adapter.selectRevision(r.id)}>
                       <span className="revision-meta muted">
-                        {r.type === 'replace' ? '替换' : '插入'} · {r.author} · {new Date(r.timestamp).toLocaleTimeString()}
+                        {r.type === 'replace' ? '替换' : r.type === 'delete' ? '删除' : '插入'} · {r.author} · {new Date(r.timestamp).toLocaleTimeString()}
                       </span>
                       <span className="revision-body">
                         {r.deleted && <del className="diff-del">{clip(r.deleted)}</del>}
-                        <ins className="diff-ins">{clip(r.inserted)}</ins>
+                        {r.inserted && <ins className="diff-ins">{clip(r.inserted)}</ins>}
                       </span>
                     </button>
                   </li>

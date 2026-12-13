@@ -1,0 +1,45 @@
+/* Map-Reduce and revision review panels (designed for a ~380px task pane). */
+.view-tabs { display: flex; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--border); background: var(--surface); }
+.view-tabs [role='tab'] { flex: 1 1 0; min-width: 0; border: none; background: none; padding: 5px 4px; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.view-tabs [role='tab'][aria-selected='true'] { color: var(--primary); border-bottom-color: var(--primary); font-weight: 600; }
+
+.tool-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px; min-width: 0; overflow-y: auto; flex: 1 1 auto; }
+.tool-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.tool-form { display: flex; flex-direction: column; gap: 6px; }
+.tool-form textarea { width: 100%; resize: vertical; font: inherit; font-size: 12px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
+.tool-row { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.tool-field { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.tool-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.notice.ok { background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--ok); }
+
+.mr-progress { display: flex; flex-direction: column; gap: 4px; }
+.mr-bar { height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.mr-bar > span { display: block; height: 100%; background: var(--primary); transition: width .2s ease; }
+.mr-segments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.mr-seg details { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.mr-seg summary { display: flex; align-items: center; gap: 6px; padding: 3px 6px; cursor: pointer; font-size: 12px; min-width: 0; }
+.mr-seg-no { flex: none; color: var(--muted); }
+.mr-seg-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mr-status { flex: none; font-size: 11px; padding: 0 5px; border-radius: 999px; background: var(--bg); color: var(--muted); }
+.mr-status.running, .mr-status.retrying { color: var(--primary); }
+.mr-status.done { color: var(--ok); }
+.mr-status.error { color: var(--danger); }
+.mr-seg-output { padding: 4px 8px 6px; font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow-y: auto; }
+.mr-result { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px; }
+.mr-result-body { word-break: break-word; }
+
+.rev-toolbar { display: flex; flex-wrap: wrap; gap: 4px; }
+.rev-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.rev-item { border: 1px solid var(--border); border-left-width: 3px; border-radius: 6px; padding: 5px 7px; background: var(--surface); display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.rev-item.insertion { border-left-color: var(--ok); }
+.rev-item.deletion { border-left-color: var(--danger); }
+.rev-item.other { border-left-color: var(--warn); }
+.rev-meta { display: flex; flex-wrap: wrap; gap: 2px 6px; font-size: 11px; color: var(--muted); }
+.rev-kind { font-weight: 600; }
+.rev-item.insertion .rev-kind { color: var(--ok); }
+.rev-item.deletion .rev-kind { color: var(--danger); }
+.rev-text { font-size: 12px; word-break: break-word; }
+.rev-text ins { text-decoration: underline; color: var(--ok); }
+.rev-text del { text-decoration: line-through; color: var(--danger); }
+.rev-actions { display: flex; gap: 4px; justify-content: flex-end; }
+.tool-host:not([hidden]) { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }

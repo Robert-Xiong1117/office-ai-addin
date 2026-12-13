@@ -8,12 +8,14 @@ interface Props {
   onBudgetChange: (budget: number) => void;
   onPick: (choice: RangeChoice, budget: number) => void;
   onCancel: () => void;
+  /** Offer processing the whole text with Map-Reduce instead of attaching one part. */
+  onMapReduce?: () => void;
 }
 
 const fmt = (n: number) => n.toLocaleString('en-US');
 
 /** Lets the user attach one structure-aware chunk (or a head+tail window) of an over-budget text. */
-export function LongContentPicker({ long, budget, onBudgetChange, onPick, onCancel }: Props) {
+export function LongContentPicker({ long, budget, onBudgetChange, onPick, onCancel, onMapReduce }: Props) {
   const chunks = useMemo(() => (budget === long.budget ? long.chunks : chunkText(long.text, budget)), [long, budget]);
   const headTail = useMemo(() => headTailWindow(long.text, budget), [long.text, budget]);
   const what = long.kind === 'selection' ? '选区' : '全文';
@@ -57,6 +59,11 @@ export function LongContentPicker({ long, budget, onBudgetChange, onPick, onCanc
         <button type="button" className="btn sm" onClick={() => onPick({ kind: 'headTail' }, budget)} title={`开头 ${fmt(headTail.headChars)} 字 + 结尾 ${fmt(headTail.tailChars)} 字`}>
           首尾摘要窗口
         </button>
+        {onMapReduce && (
+          <button type="button" className="btn sm" onClick={onMapReduce} title="逐段处理全文并自动汇总（Map-Reduce）">
+            Map-Reduce 全文汇总
+          </button>
+        )}
         <button type="button" className="btn ghost sm" onClick={onCancel}>
           取消
         </button>

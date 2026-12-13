@@ -8,6 +8,7 @@ import {
   type SelectionContext,
   type WriteOptions,
 } from './types';
+import { RevisionNotFoundError, revisionSnippet, type DocumentRevision } from './revisions';
 
 export interface MockComment {
   id: number;
@@ -21,12 +22,13 @@ export interface MockComment {
 /** A tracked change recorded by a write with `{ trackChanges: true }` (mirrors a Word revision). */
 export interface MockRevision {
   id: number;
-  type: 'replace' | 'insert';
+  /** `delete`: only the removed text is still pending (its insertion was already accepted / rejected). */
+  type: 'replace' | 'insert' | 'delete';
   /** Original text removed by the write ('' for pure insertions). */
   deleted: string;
   /** New text written. */
   inserted: string;
-  /** Range of the inserted text in the document right after the write. */
+  /** Range of the inserted text in the document (start === end for `delete`: where the removed text was). */
   start: number;
   end: number;
   author: string;
@@ -69,6 +71,7 @@ export class MockDocumentAdapter implements OfficeDocumentAdapter {
     insertAfterSelection: true,
     addComment: true,
     trackChanges: true,
+    manageRevisions: true,
   };
 
   private state: MockDocumentState;
@@ -201,6 +204,93 @@ export class MockDocumentAdapter implements OfficeDocumentAdapter {
     this.emitChange();
   }
 
+  // ---- revision management ----
+  // A `replace` revision is exposed as two entries — the deletion of the original text and the
+  // insertion of the new text — like Word lists them, so each half can be resolved separately.
+
+  async listRevisions(): Promise<DocumentRevision[]> {
+    const out: DocumentRevision[] = [];
+    for (const r of [...this.state.revisions].sort((a, b) => a.start - b.start || a.id - b.id)) {
+      const date = new Date(r.timestamp).toISOString();
+      if (r.deleted) out.push({ id: `m${r.id}-del`, type: 'deletion', text: r.deleted, author: r.author, date, snippet: revisionSnippet(r.deleted) });
+      if (r.inserted) out.push({ id: `m${r.id}-ins`, type: 'insertion', text: r.inserted, author: r.author, date, snippet: revisionSnippet(r.inserted) });
+    }
+    return out;
+  }
+
+  async acceptRevision(id: string): Promise<void> {
+    this.resolveRevision(id, true);
+  }
+
+  async rejectRevision(id: string): Promise<void> {
+    this.resolveRevision(id, false);
+  }
+
+  async acceptAllRevisions(): Promise<number> {
+    const n = (await this.listRevisions()).length;
+    // Accepting keeps the current text (insertions stay, deletions stay deleted).
+    if (n) {
+      this.state = { ...this.state, revisions: [] };
+      this.emitChange();
+    }
+    return n;
+  }
+
+  async rejectAllRevisions(): Promise<number> {
+    const list = await this.listRevisions();
+    // Newest first so every rollback sees the document as it was right after that write.
+    const ordered = [...this.state.revisions].sort((a, b) => b.id - a.id);
+    for (const r of ordered) {
+      if (r.inserted) this.resolveRevision(`m${r.id}-ins`, false, false);
+      if (r.deleted) this.resolveRevision(`m${r.id}-del`, false, false);
+    }
+    if (list.length) {
+      this.emitChange();
+      for (const l of this.selectionListeners) l();
+    }
+    return list.length;
+  }
+
+  private resolveRevision(id: string, accept: boolean, notify = true): void {
+    const m = /^m(\d+)-(ins|del)$/.exec(id);
+    const r = m ? this.state.revisions.find((x) => x.id === Number(m[1])) : undefined;
+    if (!m || !r || (m[2] === 'ins' ? !r.inserted : !r.deleted)) throw new RevisionNotFoundError(id);
+    const others = this.state.revisions.filter((x) => x !== r);
+    let { text, selectionStart, selectionEnd } = this.state;
+    let next: MockRevision | undefined;
+    let revisions = others;
+
+    if (m[2] === 'ins') {
+      if (!accept) {
+        // Roll the insertion back: remove its text from the document.
+        const len = r.end - r.start;
+        text = text.slice(0, r.start) + text.slice(r.end);
+        revisions = shiftRevisions(others, r.start, len, 0);
+        selectionStart = shiftPos(selectionStart, r.start, len, 0);
+        selectionEnd = shiftPos(selectionEnd, r.start, len, 0);
+      }
+      next = r.deleted ? { ...r, type: 'delete', inserted: '', end: r.start } : undefined;
+    } else {
+      if (!accept) {
+        // Restore the deleted original text in front of whatever replaced it.
+        const len = r.deleted.length;
+        text = text.slice(0, r.start) + r.deleted + text.slice(r.start);
+        revisions = shiftRevisions(others, r.start, 0, len);
+        selectionStart = shiftPos(selectionStart, r.start, 0, len);
+        selectionEnd = shiftPos(selectionEnd, r.start, 0, len);
+        next = r.inserted ? { ...r, type: 'insert', deleted: '', start: r.start + len, end: r.end + len } : undefined;
+      } else {
+        next = r.inserted ? { ...r, type: 'insert', deleted: '' } : undefined;
+      }
+    }
+    if (next) revisions = [...revisions, next].sort((a, b) => a.id - b.id);
+    this.state = { ...this.state, text, selectionStart, selectionEnd, revisions };
+    if (notify) {
+      this.emitChange();
+      for (const l of this.selectionListeners) l();
+    }
+  }
+
   onSelectionChanged(listener: () => void): () => void {
     this.selectionListeners.add(listener);
     return () => this.selectionListeners.delete(listener);
@@ -226,6 +316,13 @@ function shiftRevisions(revisions: MockRevision[], at: number, removed: number, 
     const start = Math.min(r.start, at);
     return { ...r, start, end: Math.max(start, r.end + delta) };
   });
+}
+
+/** Map a caret position across an edit replacing `removed` chars at `at` with `added` chars. */
+function shiftPos(pos: number, at: number, removed: number, added: number): number {
+  if (pos <= at) return pos;
+  if (pos >= at + removed) return pos + added - removed;
+  return at;
 }
 
 function clamp(n: number, lo: number, hi: number) {
