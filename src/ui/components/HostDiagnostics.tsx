@@ -10,7 +10,7 @@ import { useCopyFeedback } from '../hooks';
 export type WordApiStatus = 'supported' | 'unsupported' | 'unavailable';
 
 export interface WordApiRow {
-  version: '1.3' | '1.4' | '1.5';
+  version: '1.3' | '1.4' | '1.5' | '1.6';
   feature: string;
   status: WordApiStatus;
 }
@@ -80,10 +80,11 @@ const HOST_LABELS: Record<HostKind, string> = {
   mock: 'Browser Mock',
 };
 
-const WORD_API_SPECS: ReadonlyArray<{ version: '1.3' | '1.4' | '1.5'; feature: string }> = [
+const WORD_API_SPECS: ReadonlyArray<{ version: '1.3' | '1.4' | '1.5' | '1.6'; feature: string }> = [
   { version: '1.3', feature: '读写选区 / 全文 / 替换与插入' },
   { version: '1.4', feature: '文档批注（insertComment）' },
   { version: '1.5', feature: '修订模式写入（Track Changes）' },
+  { version: '1.6', feature: '逐条修订管理（接受 / 拒绝 TrackedChange）' },
 ];
 
 const CAPABILITY_LABELS: ReadonlyArray<{ key: keyof DocumentCapabilities; label: string }> = [
@@ -93,6 +94,7 @@ const CAPABILITY_LABELS: ReadonlyArray<{ key: keyof DocumentCapabilities; label:
   { key: 'insertAfterSelection', label: '插入后方' },
   { key: 'addComment', label: '批注' },
   { key: 'trackChanges', label: '修订模式' },
+  { key: 'manageRevisions', label: '修订管理' },
 ];
 
 /** Strip credentials, query strings and fragments so copied URLs never leak tokens. */
@@ -134,7 +136,7 @@ interface OfficeRequirementsLike {
   };
 }
 
-/** Probe WordApi 1.3 / 1.4 / 1.5 support safely in both real Office and browser-mock environments. */
+/** Probe WordApi 1.3 / 1.4 / 1.5 / 1.6 support safely in both real Office and browser-mock environments. */
 export function probeWordApiMatrix(opts: {
   host: HostKind;
   isSetSupported?: (name: string, version: string) => boolean;
@@ -510,7 +512,7 @@ export function HostDiagnostics({
         )}
       </div>
 
-      {/* WordApi 1.3 / 1.4 / 1.5 Matrix */}
+      {/* WordApi 1.3 – 1.6 Matrix */}
       <div className="diag-card">
         <div className="diag-section-title">WordApi 能力检测矩阵</div>
         <ul className="diag-matrix" data-testid="wordapi-matrix">

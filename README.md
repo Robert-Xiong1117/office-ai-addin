@@ -45,7 +45,7 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │   │   ├── mapReduce.ts       #   长文档跨分段 Map-Reduce：并发/重试/取消/递归归约/进度回调、写入会话
 │   │   └── markdown.ts        #   零依赖安全 Markdown 解析（AST）+ 纯文本转换（写回文档用）
 │   └── ui/                    # Taskpane 侧边栏（适配 320–420px）
-│       ├── App.tsx            #   顶栏：连接器 + 模型快速切换、宿主标识、连接器入口；对话 / 长文汇总 / 修订审阅 标签
+│       ├── App.tsx            #   顶栏：连接器 + 模型快速切换、宿主标识、连接器入口；宿主诊断（ⓘ）入口；对话 / 长文汇总 / 修订审阅 标签
 │       ├── components/
 │       │   ├── ChatPanel.tsx        # 聊天窗口：消息列表、快捷动作、附件、输入框、停止
 │       │   ├── MessageItem.tsx      # 单条消息：Markdown、模型标识、复制/重新生成/对比差异/应用到文档
@@ -57,8 +57,8 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │       │   ├── Markdown.tsx         # 用 React 元素渲染 AST（无 innerHTML），代码块一键复制
 │       │   ├── ConnectorPanel.tsx   # 连接器卡片列表 + 本地代理设置
 │       │   ├── ConnectorEditor.tsx  # 新增/编辑表单、拉取模型（可筛选）、测试连接
-│       │   ├── HostDiagnostics.tsx  # 宿主诊断面板：运行时、HTTPS/混合内容、WordApi 1.3~1.5 矩阵、代理 /health 检测与脱敏复制
-│       │   └── HostBadge / MockDocumentPanel
+│       │   ├── HostDiagnostics.tsx  # 宿主诊断面板：运行时、HTTPS/混合内容、WordApi 1.3~1.6 矩阵、代理 /health 检测与脱敏复制
+│       │   └── HostBadge / MockDocumentPanel / MockExcelPanel
 │       ├── hooks.ts           #   store 订阅、剪贴板（含 WebView 兜底）
 │       ├── preferences.ts     #   界面偏好（修订开关、上下文预算）安全持久化，localStorage 异常时降级为内存
 │       ├── styles.css         #   浅/深色自适应，窄屏布局
