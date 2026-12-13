@@ -11,6 +11,13 @@ import { devCertsDir, loadDevCerts } from './server/devCerts.ts';
  */
 let httpsNoticeShown = false;
 function devHttps() {
+  if (process.env.OFFICE_ADDIN_HTTP_ONLY === '1') {
+    if (!httpsNoticeShown && !process.env.VITEST) {
+      httpsNoticeShown = true;
+      console.info('[office-ai] OFFICE_ADDIN_HTTP_ONLY=1 -> serving plain HTTP (browser mock only).');
+    }
+    return undefined;
+  }
   const tls = loadDevCerts();
   if (!httpsNoticeShown && !process.env.VITEST) {
     httpsNoticeShown = true;

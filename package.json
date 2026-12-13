@@ -19,6 +19,7 @@
     "sideload:word": "npx --yes office-addin-debugging start manifest.xml desktop --app word",
     "sideload:stop": "npx --yes office-addin-debugging stop manifest.xml",
     "doctor": "node scripts/doctor.ts",
+    "word:start": "node scripts/word-launch.ts",
     "sideload:mac": "node scripts/sideload-mac.ts",
     "unsideload:mac": "node scripts/sideload-mac.ts --remove"
   },

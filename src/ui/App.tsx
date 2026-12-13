@@ -14,6 +14,7 @@ import type { FetchLike } from '../providers/types';
 import { ChatPanel } from './components/ChatPanel';
 import { ConnectorPanel } from './components/ConnectorPanel';
 import { HostBadge } from './components/HostBadge';
+import { HostDiagnostics } from './components/HostDiagnostics';
 import { MapReducePanel } from './components/MapReducePanel';
 import { MockDocumentPanel } from './components/MockDocumentPanel';
 import { RevisionPanel } from './components/RevisionPanel';
@@ -37,9 +38,10 @@ export function resolveActiveConnector(store: ProviderConfigStore, registry: Pro
   return { config, provider };
 }
 
-type View = 'chat' | 'connectors' | 'mapreduce' | 'revisions';
+/** Full-pane views opened from the top bar icons (⚙ / ⓘ) hide the tool tabs; the rest are tool tabs. */
+type View = 'chat' | 'connectors' | 'diagnostics' | 'mapreduce' | 'revisions';
 
-const TOOL_TABS: Array<{ id: Exclude<View, 'connectors'>; label: string; title: string }> = [
+const TOOL_TABS: Array<{ id: Exclude<View, 'connectors' | 'diagnostics'>; label: string; title: string }> = [
   { id: 'chat', label: '对话', title: '多轮对话' },
   { id: 'mapreduce', label: '长文汇总', title: '长文档跨分段 Map-Reduce 汇总' },
   { id: 'revisions', label: '修订审阅', title: '逐条查看 / 接受 / 拒绝文档修订' },
@@ -110,6 +112,16 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
         <HostBadge info={hostInfo} />
         <button
           type="button"
+          className={`btn ghost icon ${view === 'diagnostics' ? 'on' : ''}`}
+          aria-label="宿主诊断"
+          aria-pressed={view === 'diagnostics'}
+          title="宿主诊断"
+          onClick={() => setView(view === 'diagnostics' ? 'chat' : 'diagnostics')}
+        >
+          ⓘ
+        </button>
+        <button
+          type="button"
           className={`btn ghost icon ${view === 'connectors' ? 'on' : ''}`}
           aria-label="连接器"
           title="模型连接器"
@@ -119,7 +131,7 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
         </button>
       </header>
 
-      {view !== 'connectors' && (
+      {view !== 'connectors' && view !== 'diagnostics' && (
         <nav className="view-tabs" role="tablist" aria-label="功能视图">
           {TOOL_TABS.map((t) => (
             <button key={t.id} type="button" role="tab" aria-selected={view === t.id} title={t.title} onClick={() => openView(t.id)}>
@@ -132,6 +144,14 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
       <main className="content">
         {view === 'connectors' ? (
           <ConnectorPanel store={store} settings={settings} fetchImpl={fetchImpl} onClose={() => setView('chat')} />
+        ) : view === 'diagnostics' ? (
+          <HostDiagnostics
+            hostInfo={hostInfo}
+            adapter={adapter}
+            settings={settings}
+            fetchImpl={fetchImpl}
+            onClose={() => setView('chat')}
+          />
         ) : view === 'chat' ? (
           <ChatPanel controller={controller} hasConnector={!!active} onOpenConnectors={() => setView('connectors')} onOpenMapReduce={() => openView('mapreduce')} />
         ) : view === 'revisions' ? (

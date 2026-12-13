@@ -7,6 +7,7 @@
  * launches or focuses Word. Exit code 1 only on hard failures (Node too old, broken manifest).
  */
 import { execFileSync } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -26,6 +27,37 @@ export interface Check {
   notes?: string[];
   /** A command or action that fixes / continues from this check. */
   next?: string;
+  /** Single copy-pasteable shell command to remediate this check. */
+  fixCommand?: string;
+}
+
+export interface CertValidityInfo {
+  validFrom: Date;
+  validTo: Date;
+  daysLeft: number;
+  expired: boolean;
+  notYetValid: boolean;
+  coversLocalhost: boolean;
+  subject: string;
+  issuer: string;
+}
+
+/** Parse X.509 certificate validity window and localhost SAN coverage without touching Keychain. */
+export function parseCertificateValidity(pemOrDer: Buffer | string, now: Date = new Date()): CertValidityInfo {
+  const x = new X509Certificate(pemOrDer);
+  const validFrom = new Date(x.validFrom);
+  const validTo = new Date(x.validTo);
+  const daysLeft = Math.floor((validTo.getTime() - now.getTime()) / 86_400_000);
+  return {
+    validFrom,
+    validTo,
+    daysLeft,
+    expired: validTo.getTime() < now.getTime(),
+    notYetValid: validFrom.getTime() > now.getTime(),
+    coversLocalhost: x.checkHost('localhost') !== undefined,
+    subject: x.subject,
+    issuer: x.issuer,
+  };
 }
 
 export const WORD_APP = '/Applications/Microsoft Word.app';
@@ -50,6 +82,7 @@ export function checkNode(version: string, engines = '>=22.18'): Check {
     level: ok ? 'ok' : 'fail',
     detail: `${version}（要求 ${engines}，用于直接运行 server/*.ts）`,
     next: ok ? undefined : '升级 Node 到 22.18 或更高版本（nvm install 22 / brew upgrade node）',
+    fixCommand: ok ? undefined : 'brew upgrade node',
   };
 }
 
@@ -62,24 +95,31 @@ export function checkCerts(r: DevCertReport, opts: { trustedCa?: boolean } = {})
       level: 'warn',
       detail: `${r.dir} 中缺少 ${missing} → dev server 将回退为 HTTP（仅浏览器模拟可用，Word 无法加载）`,
       next: `在终端手动运行一次：${CERT_COMMAND}（会弹出 macOS 钥匙串/管理员授权，需本人确认）`,
+      fixCommand: CERT_COMMAND,
     };
   }
-  if (r.error) return { name, level: 'warn', detail: r.error, next: `重新生成：npx office-addin-dev-certs uninstall && ${CERT_COMMAND}` };
+  const renewCmd = `npx office-addin-dev-certs uninstall && ${CERT_COMMAND}`;
+  if (r.error) return { name, level: 'warn', detail: r.error, next: `重新生成：${renewCmd}`, fixCommand: renewCmd };
+  const from = r.validFrom ? r.validFrom.toISOString().slice(0, 10) : '?';
   const until = r.validTo ? r.validTo.toISOString().slice(0, 10) : '?';
-  const notes: string[] = [];
+  const notes: string[] = [`有效期窗口：${from} ~ ${until}`];
   if (opts.trustedCa === false) notes.push('钥匙串中未找到「Developer CA for Microsoft Office Add-ins」，Word 可能不信任该证书');
   if (opts.trustedCa === true) notes.push('钥匙串中已有「Developer CA for Microsoft Office Add-ins」');
   if (!r.caExists) notes.push('未找到 ca.crt');
-  if (r.coversLocalhost === false) return { name, level: 'warn', detail: `证书不包含 localhost（有效期至 ${until}）`, notes, next: `重新生成：${CERT_COMMAND}` };
-  if (r.expired) return { name, level: 'warn', detail: `证书已过期（${until}）`, notes, next: `续期：npx office-addin-dev-certs uninstall && ${CERT_COMMAND}` };
-  if (r.notYetValid) return { name, level: 'warn', detail: '证书尚未生效（检查系统时间）', notes };
+  if (r.coversLocalhost === false) return { name, level: 'warn', detail: `证书不包含 localhost（有效期至 ${until}）`, notes, next: `重新生成：${CERT_COMMAND}`, fixCommand: renewCmd };
+  if (r.expired) {
+    const overdue = r.daysLeft !== undefined ? Math.abs(r.daysLeft) : '?';
+    return { name, level: 'warn', detail: `证书已过期（${until}，已超期 ${overdue} 天）`, notes, next: `续期：${renewCmd}`, fixCommand: renewCmd };
+  }
+  if (r.notYetValid) return { name, level: 'warn', detail: `证书尚未生效（生效日 ${from}，请检查系统时间）`, notes };
   const soon = (r.daysLeft ?? 0) < 14;
   return {
     name,
     level: soon || opts.trustedCa === false ? 'warn' : 'ok',
     detail: `${r.dir}，有效期至 ${until}（剩余 ${r.daysLeft} 天）`,
     notes,
-    next: soon ? `证书即将过期，建议续期：${CERT_COMMAND}` : opts.trustedCa === false ? `重新信任：${CERT_COMMAND}` : undefined,
+    next: soon ? `证书即将过期（剩余 ${r.daysLeft} 天），建议续期：${CERT_COMMAND}` : opts.trustedCa === false ? `重新信任：${CERT_COMMAND}` : undefined,
+    fixCommand: soon ? renewCmd : opts.trustedCa === false ? CERT_COMMAND : undefined,
   };
 }
 
@@ -121,6 +161,7 @@ export function checkWef(wefDir: string, manifestXml: string | undefined, platfo
       level: 'info',
       detail: `${wefDir} 尚不存在${canCreate ? '（Word 沙盒目录已就绪，sideload:mac 会创建它）' : '（未找到 Word 沙盒目录：请先启动一次 Word）'}`,
       next: canCreate ? 'npm run sideload:mac' : undefined,
+      fixCommand: canCreate ? 'npm run sideload:mac' : undefined,
     };
   }
   const others = listWefManifests(wefDir).filter((m) => m.file !== SIDELOAD_FILE_NAME);
@@ -132,11 +173,11 @@ export function checkWef(wefDir: string, manifestXml: string | undefined, platfo
     case 'up-to-date':
       return { name, level: 'ok', detail: `已侧载 ${SIDELOAD_FILE_NAME}（与 manifest.xml 一致）`, notes };
     case 'outdated':
-      return { name, level: 'warn', detail: `已侧载但与当前 manifest.xml 不一致`, notes, next: 'npm run sideload:mac（更新后重启 Word）' };
+      return { name, level: 'warn', detail: `已侧载但与当前 manifest.xml 不一致`, notes, next: 'npm run sideload:mac（更新后重启 Word）', fixCommand: 'npm run sideload:mac' };
     case 'foreign':
       return { name, level: 'warn', detail: `${SIDELOAD_FILE_NAME} 属于另一个加载项（<Id> 不同），脚本不会覆盖`, notes };
     default:
-      return { name, level: 'info', detail: `目录存在，尚未侧载本加载项`, notes, next: 'npm run sideload:mac' };
+      return { name, level: 'info', detail: `目录存在，尚未侧载本加载项`, notes, next: 'npm run sideload:mac', fixCommand: 'npm run sideload:mac' };
   }
 }
 
@@ -144,13 +185,20 @@ export function checkManifestResult(m: ManifestCheck, projectDir: string): Check
   const errors = m.issues.filter((i) => i.level === 'error');
   const warns = m.issues.filter((i) => i.level === 'warn');
   const icons = m.files.filter((f) => f.png).map((f) => `${relative(projectDir, f.path)} ${f.png!.width}x${f.png!.height}`);
-  const notes = [...m.issues.map((i) => `${i.level === 'error' ? '✗' : '!'} ${i.message}`), ...(icons.length ? [`图标：${icons.join('，')}`] : [])];
+  const srcUrls = [...new Set(m.info.sourceLocations.map((s) => s.url))];
+  const allHttps = m.info.urls.length > 0 && m.info.urls.every((u) => u.startsWith('https://'));
+  const notes = [
+    ...m.issues.map((i) => `${i.level === 'error' ? '✗' : '!'} ${i.message}`),
+    ...(srcUrls.length ? [`入口 <SourceLocation>（${m.info.sourceLocations.length} 处）：${srcUrls.join('，')}（${allHttps ? '全部 HTTPS 一致' : '存在非 HTTPS 地址'}）`] : []),
+    ...(icons.length ? [`图标（${m.info.icons.length} 处）：${icons.join('，')}`] : []),
+  ];
   return {
     name: 'manifest.xml',
     level: errors.length ? 'fail' : warns.length ? 'warn' : 'ok',
     detail: `Id ${m.info.id ?? '?'} · v${m.info.version ?? '?'} · 引用 ${m.files.length} 个本地资源${errors.length ? `，${errors.length} 个错误` : '，全部存在'}`,
     notes,
     next: errors.length ? '修复上面的错误后运行 npm run validate:manifest' : undefined,
+    fixCommand: errors.length ? 'npm run validate:manifest' : undefined,
   };
 }
 
@@ -186,7 +234,15 @@ export function probeUrl(url: string, timeoutMs = 3000): Promise<{ status?: numb
 
 export async function checkDevServer(m: ManifestCheck, port = 3000): Promise<Check> {
   const name = `端口 ${port}（dev server）`;
-  if (!(await portInUse(port))) return { name, level: 'info', detail: '空闲：dev server 未运行', next: 'npm run dev（有证书时自动 HTTPS）' };
+  if (!(await portInUse(port))) {
+    return {
+      name,
+      level: 'info',
+      detail: '空闲：dev server 未运行',
+      next: 'npm run word:start（或 npm run dev，有证书时自动 HTTPS）',
+      fixCommand: 'npm run word:start',
+    };
+  }
   const urls = [...new Set(m.files.map((f) => f.url))];
   const results = await Promise.all(urls.map(async (u) => ({ u, r: await probeUrl(u) })));
   const bad = results.filter((x) => x.r.status !== 200);
@@ -196,7 +252,8 @@ export async function checkDevServer(m: ManifestCheck, port = 3000): Promise<Che
       name,
       level: 'warn',
       detail: httpOk ? '占用中：dev server 以 HTTP 运行，Word 需要 HTTPS' : '占用中，但清单 URL 不可达（可能是其他程序）',
-      next: httpOk ? `安装证书（${CERT_COMMAND}）后重启 npm run dev` : `释放端口：lsof -nP -iTCP:${port} -sTCP:LISTEN`,
+      next: httpOk ? `安装证书（${CERT_COMMAND}）后改用 npm run word:start 启动` : `释放端口：lsof -nP -iTCP:${port} -sTCP:LISTEN`,
+      fixCommand: httpOk ? CERT_COMMAND : `lsof -nP -iTCP:${port} -sTCP:LISTEN`,
     };
   }
   return {
@@ -208,11 +265,39 @@ export async function checkDevServer(m: ManifestCheck, port = 3000): Promise<Che
 }
 
 export async function checkProxyPort(port = 8787): Promise<Check> {
+  const name = `端口 ${port}（本地代理）`;
   const used = await portInUse(port);
+  if (!used) {
+    return {
+      name,
+      level: 'info',
+      detail: '空闲：需要时运行 PROXY_HTTPS=1 npm run proxy（或直接 npm run word:start）',
+    };
+  }
+  const httpsRes = await probeUrl(`https://127.0.0.1:${port}/health`);
+  if (httpsRes.status === 200) {
+    return { name, level: 'ok', detail: `HTTPS 本地代理运行中（https://localhost:${port}/health 返回 200）` };
+  }
+  const httpsLocal = await probeUrl(`https://localhost:${port}/health`);
+  if (httpsLocal.status === 200) {
+    return { name, level: 'ok', detail: `HTTPS 本地代理运行中（https://localhost:${port}/health 返回 200）` };
+  }
+  const httpRes = await probeUrl(`http://127.0.0.1:${port}/health`);
+  if (httpRes.status === 200) {
+    return {
+      name,
+      level: 'warn',
+      detail: `HTTP 代理运行中（Word HTTPS 页面会触发混合内容拦截）`,
+      next: '改用 HTTPS 启动代理：PROXY_HTTPS=1 npm run proxy',
+      fixCommand: 'PROXY_HTTPS=1 npm run proxy',
+    };
+  }
   return {
-    name: `端口 ${port}（本地代理）`,
-    level: 'info',
-    detail: used ? '占用中（本地 CORS 代理可能已在运行）' : '空闲：需要时运行 npm run proxy（Word 中用 PROXY_HTTPS=1 npm run proxy）',
+    name,
+    level: 'warn',
+    detail: `端口 ${port} 已被其他进程占用`,
+    next: `查看占用进程：lsof -nP -iTCP:${port} -sTCP:LISTEN`,
+    fixCommand: `lsof -nP -iTCP:${port} -sTCP:LISTEN`,
   };
 }
 
@@ -271,13 +356,20 @@ export function formatReport(checks: Check[], certsReady: boolean): string {
   lines.push('', '下一步：');
   if (next.length) next.forEach((n, i) => lines.push(`  ${i + 1}. ${n}`));
   else lines.push('  环境就绪。');
+
+  const fixCommands = [...new Set(checks.filter((c) => c.fixCommand && c.level !== 'ok').map((c) => c.fixCommand!))];
+  if (fixCommands.length) {
+    lines.push('', '一键可复制修复命令：');
+    for (const cmd of fixCommands) lines.push(`  ${cmd}`);
+  }
+
   lines.push(
     '',
     'Word for Mac 联调流程：',
     `  1) ${certsReady ? '（证书已就绪）' : `${CERT_COMMAND}   # 仅首次，需在系统弹窗中授权`}`,
-    '  2) npm run dev                 # https://localhost:3000',
-    '  3) npm run sideload:mac        # 写入 wef/office-ai-addin.manifest.xml',
-    '  4) 重启 Word → 开始 › 加载项 › 「AI 文档助手」',
+    '  2) npm run word:start          # 一键：校验清单 → sideload:mac → HTTPS 前端 + HTTPS 代理',
+    '     （也可分步：npm run dev + npm run sideload:mac + PROXY_HTTPS=1 npm run proxy）',
+    '  3) 重启 Word → 开始 › 加载项 › 「AI 文档助手」',
     `  卸载：npm run unsideload:mac；清单 URL 均指向 ${DEV_ORIGIN}`,
   );
   return lines.join('\n');
