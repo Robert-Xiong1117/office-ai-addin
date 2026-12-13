@@ -12,6 +12,7 @@ export type ConnectorDraft = {
   kind: ProviderKind;
   baseUrl: string;
   apiKey: string;
+  ephemeralKey: boolean;
   model: string;
   models: string[];
   connectionMode: ConnectionMode;
@@ -29,6 +30,7 @@ export function draftFromPreset(presetId = PROVIDER_PRESETS[0].id): ConnectorDra
     kind: p.kind,
     baseUrl: p.baseUrl,
     apiKey: '',
+    ephemeralKey: false,
     model: p.defaultModel,
     models: [],
     connectionMode: p.connectionMode ?? 'direct',
@@ -47,6 +49,7 @@ export function draftFromConfig(c: ProviderConfig): ConnectorDraft {
     kind: c.kind,
     baseUrl: c.baseUrl,
     apiKey: c.apiKey,
+    ephemeralKey: c.ephemeralKey === true,
     model: c.model,
     models: c.models ?? [],
     connectionMode: c.connectionMode ?? 'direct',
@@ -66,6 +69,7 @@ export function configFromDraft(d: ConnectorDraft): Omit<ProviderConfig, 'id'> &
     kind: d.kind,
     baseUrl: d.baseUrl.trim(),
     apiKey: d.apiKey.trim(),
+    ephemeralKey: d.ephemeralKey,
     model,
     models: [...new Set([...d.models, model].filter(Boolean))],
     connectionMode: d.connectionMode,
@@ -206,7 +210,7 @@ export function ConnectorEditor({ initial, proxyUrl, fetchImpl, onSave, onCancel
             value={draft.presetId}
             onChange={(e) => {
               revision.current++;
-              setDraft({ ...draftFromPreset(e.target.value), apiKey: draft.apiKey });
+              setDraft({ ...draftFromPreset(e.target.value), apiKey: draft.apiKey, ephemeralKey: draft.ephemeralKey });
               setFetched(null);
               setTest(null);
               setErrors([]);
@@ -255,6 +259,11 @@ export function ConnectorEditor({ initial, proxyUrl, fetchImpl, onSave, onCancel
           </button>
         </div>
       </label>
+      <label className="inline">
+        <input type="checkbox" checked={draft.ephemeralKey} onChange={(e) => set('ephemeralKey', e.target.checked)} />
+        仅本次会话保存密钥
+      </label>
+      <p className="hint">开启后密钥仅保存在内存，刷新或关闭页面后清除；默认关闭，密钥将明文保存在本机浏览器存储中。</p>
       <fieldset className="mode">
         <legend>连接模式</legend>
         <label className="inline">
@@ -315,7 +324,7 @@ export function ConnectorEditor({ initial, proxyUrl, fetchImpl, onSave, onCancel
           保存
         </button>
       </div>
-      <p className="hint">API Key 仅保存在本机浏览器存储中；经本地代理时只转发到你填写的地址，代理不会记录 Key。</p>
+      <p className="hint">API Key 按上述选项保存在本机；经本地代理时只转发到你填写的地址，代理不会记录 Key。</p>
     </form>
   );
 }

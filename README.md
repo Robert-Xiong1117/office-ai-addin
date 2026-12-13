@@ -90,7 +90,7 @@ npm run dev:proxy    # 同上，并在同一进程中启动本地 CORS 代理（
 页面下方出现可编辑的“模拟文档”。在里面选中文字 → 点聊天窗口下方的“润色 / 翻译…” → 在回答下点“替换选区”，即可完整体验编辑闭环。
 
 首次打开会进入“模型连接器”：选择预设、填写 API Key 后可**测试连接**、**拉取模型**再保存。
-配置（含 Key）**仅保存在本机浏览器 localStorage**，代码中没有任何硬编码密钥。
+配置默认（含 Key）保存在本机浏览器 localStorage，代码中没有任何硬编码密钥。连接器编辑器可开启 **仅本次会话保存密钥**：Key 仅在内存中使用，不写入 localStorage；刷新或关闭页面后需重新输入，其他配置仍会保存。关闭该选项则恢复明文本地保存。
 
 ## 多轮聊天窗口
 
@@ -150,7 +150,9 @@ PROXY_HTTPS=1 npm run proxy   # 复用 ~/.office-addin-dev-certs，监听 https:
 | `PROXY_PORT` | `8787` | 端口 |
 | `PROXY_HOST` | `127.0.0.1` | 只允许 `127.0.0.1` / `localhost` / `::1`，其他地址拒绝启动 |
 | `PROXY_ALLOWED_ORIGINS` | `http(s)://localhost:3000`、`http(s)://127.0.0.1:3000` | 允许调用代理的页面来源，逗号分隔；`*` 表示任意（不推荐）。生产部署时加入加载项的实际域名 |
-| `PROXY_ALLOWED_HOSTS` | （空 = 不限） | 可选的上游主机白名单，如 `api.deepseek.com,*.aliyuncs.com` |
+| `PROXY_ALLOWED_HOSTS` | （空 = 默认安全过滤） | 可选的上游主机白名单，如 `api.deepseek.com,*.aliyuncs.com`；仅显式匹配的白名单可放行元数据/链路本地地址 |
+| `PROXY_MAX_RESPONSE_BYTES` | `33554432`（32 MiB） | 解码后响应总字节上限；超限立即取消上游并断开下游，`0` 禁用 |
+| `PROXY_STREAM_IDLE_TIMEOUT_MS` | `120000`（120 秒） | 等待上游下一块数据的空闲超时；不计下游背压等待，`0` 禁用 |
 | `PROXY_HTTPS` | 关 | `1` 时使用 Office 开发证书提供 https |
 
 安全边界：
@@ -254,3 +256,5 @@ npm run sideload:mac               # 3. 写入 ~/Library/Containers/com.microsof
 - **安全**：Key 加密存储（WebCrypto + 用户口令）或企业网关模式；Office `roamingSettings` 跨设备同步（非密钥项）。
 - **体验**：提示词模板管理、动作自定义 UI、多语言界面、Fluent UI 组件化、键盘快捷键。
 - **工程**：E2E（Playwright + Office Online）、CI（typecheck/test/build/manifest 校验）、统一 JSON manifest（Teams/Outlook 统一清单）。
+
+代理默认拒绝 `169.254.0.0/16`、`fe80::/10`、IPv4-mapped IPv6 对应地址、AWS IPv6 元数据地址 `fd00:ec2::254` 和 `metadata.google.internal` / `metadata.goog`（403），保留 localhost / 127.0.0.1 / ::1 与公网 API。此过滤基于 URL 主机，不做 DNS 地址固定或网络出站隔离，不能视作通用 SSRF 沙箱。两个新增限制变量须为非负整数；连续有数据的 SSE 不受总时长限制，但仍受总字节上限约束。

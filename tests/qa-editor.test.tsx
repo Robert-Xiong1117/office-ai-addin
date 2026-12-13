@@ -1,10 +1,34 @@
 import { cleanup, fireEvent, render, screen, waitFor, act } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ConnectorEditor, draftFromPreset } from '../src/ui/components/ConnectorEditor';
+import { ConnectorEditor, draftFromPreset, draftFromConfig } from '../src/ui/components/ConnectorEditor';
 import { ConnectorPanel } from '../src/ui/components/ConnectorPanel';
-import { MemoryStorage, ProviderConfigStore } from '../src/providers/configStore';
+import { MemoryStorage, ProviderConfigStore, STORAGE_KEY } from '../src/providers/configStore';
+import { testConnection } from '../src/providers/connectivity';
 
 afterEach(cleanup);
+it('saves session-only keys without localStorage secrets while preserving test authentication', async () => {
+  localStorage.clear();
+  const store = new ProviderConfigStore(localStorage);
+  const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer session-secret');
+    return new Response('{"data":[]}');
+  });
+  render(<ConnectorEditor initial={{ ...draftFromPreset(), apiKey: 'session-secret' }} proxyUrl="http://localhost:8787" onCancel={() => {}} onSave={(c) => { store.upsert(c); }} fetchImpl={fetchImpl} />);
+  const checkbox = screen.getByLabelText('仅本次会话保存密钥') as HTMLInputElement;
+  expect(checkbox.checked).toBe(false);
+  fireEvent.click(checkbox);
+  fireEvent.change(screen.getByLabelText('预设'), { target: { value: 'deepseek' } });
+  expect(checkbox.checked).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+  await screen.findByRole('status');
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  expect(localStorage.getItem(STORAGE_KEY)).not.toContain('session-secret');
+  expect(draftFromConfig(store.getActive()!).ephemeralKey).toBe(true);
+  expect((await testConnection(store.getActive()!, { fetchImpl })).ok).toBe(true);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(new ProviderConfigStore(localStorage).getActive()?.apiKey).toBe('');
+  localStorage.clear();
+});
 it('shows the actual protocol for an older persisted mismatched preset', () => {
   const store = new ProviderConfigStore(new MemoryStorage());
   store.upsert({ name: 'QA', kind: 'gemini', presetId: 'openai', baseUrl: 'http://localhost', model: 'm', apiKey: 'fake' });

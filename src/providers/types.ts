@@ -27,8 +27,10 @@ export interface ProviderConfig {
   kind: ProviderKind;
   /** API root, e.g. https://api.openai.com/v1 . No trailing slash required. */
   baseUrl: string;
-  /** User supplied secret. Never hard-coded; persisted only in local storage. */
+  /** User supplied secret. Kept in memory only when ephemeralKey is enabled. */
   apiKey: string;
+  /** Keep the key only for this page lifetime; defaults to false. */
+  ephemeralKey?: boolean;
   /** Model id passed to the vendor, e.g. gpt-4o-mini / claude-sonnet-4-5 / gemini-2.5-flash. */
   model: string;
   /** Default system prompt prepended to every request (optional). */

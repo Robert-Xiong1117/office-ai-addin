@@ -6,6 +6,7 @@ import {
   createProxyHandler,
   filterRequestHeaders,
   isLoopbackHost,
+  optionsFromEnv,
   redactUrl,
   startProxy,
   validateTarget,
@@ -85,6 +86,26 @@ async function setup(opts: Parameters<typeof startProxy>[0] = {}) {
 }
 
 describe('proxy helpers', () => {
+  it('blocks metadata and link-local targets including normalized and mapped IPs', () => {
+    for (const host of ['169.254.169.254', '169.254.0.1', '0xa9fea9fe', '[fe80::1]', '[febf::1]',
+      '[::ffff:169.254.169.254]', '[::ffff:a9fe:a9fe]', '[fd00:ec2::254]', 'metadata.google.internal.', 'METADATA.GOOGLE.INTERNAL', 'metadata.goog']) {
+      expect(validateTarget(`http://${host}/`)).toMatchObject({ ok: false, forbidden: true });
+      expect(validateTarget(`http://${host}/`, [new URL(`http://${host}`).hostname]).ok).toBe(true);
+      expect(validateTarget(`http://${host}/`, [host]).ok).toBe(true);
+    }
+    for (const host of ['localhost', '127.0.0.1', '[::1]', 'api.openai.com', '[2001:4860:4860::8888]']) {
+      expect(validateTarget(`http://${host}/`).ok).toBe(true);
+    }
+  });
+
+  it('parses response protection settings and rejects invalid limits', () => {
+    expect(optionsFromEnv({ PROXY_MAX_RESPONSE_BYTES: '0', PROXY_STREAM_IDLE_TIMEOUT_MS: '250' }))
+      .toMatchObject({ maxResponseBytes: 0, streamIdleTimeoutMs: 250 });
+    for (const value of ['-1', 'NaN', 'Infinity', '0.5', '']) {
+      expect(() => optionsFromEnv({ PROXY_MAX_RESPONSE_BYTES: value })).toThrow(/nonnegative/);
+      expect(() => optionsFromEnv({ PROXY_STREAM_IDLE_TIMEOUT_MS: value })).toThrow(/nonnegative/);
+    }
+  });
   it('only accepts http(s) targets without credentials, optionally host-restricted', () => {
     expect(validateTarget('https://api.openai.com/v1/models').ok).toBe(true);
     for (const bad of ['file:///etc/passwd', 'ftp://x/y', 'javascript:alert(1)', 'data:,x', 'gopher://x', 'not a url', undefined]) {
@@ -119,6 +140,97 @@ describe('proxy helpers', () => {
 });
 
 describe('proxy server', () => {
+  it('returns 403 before fetching metadata unless explicitly allowed', async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => { calls++; return new Response('allowed'); };
+    const { proxy } = await setup({ fetchImpl });
+    for (const host of ['169.254.169.254', '[::ffff:169.254.169.254]', '[fe80::1]', 'metadata.google.internal']) {
+      const res = await fetch(`${proxy.url}/proxy`, { headers: { 'x-target-url': `http://${host}/` } });
+      expect(res.status).toBe(403);
+      expect(res.headers.get('x-proxy-error')).toBe('host_not_allowed');
+    }
+    expect(calls).toBe(0);
+    const allowed = await setup({ fetchImpl, allowedHosts: ['169.254.169.254'] });
+    const res = await fetch(`${allowed.proxy.url}/proxy`, { headers: { 'x-target-url': 'http://169.254.169.254/' } });
+    expect(await res.text()).toBe('allowed');
+    expect(calls).toBe(1);
+  });
+
+  it('aborts upstream and downstream when response exceeds the byte budget', async () => {
+    const { proxy, upstream } = await setup({ maxResponseBytes: 5 });
+    await expect((async () => {
+      const res = await fetch(`${proxy.url}/proxy`, { headers: { 'x-target-url': `${upstream.url}/hang` } });
+      return res.text();
+    })()).rejects.toThrow();
+    await upstream.aborted;
+  });
+
+  it('aborts a stalled body and releases its upstream connection', async () => {
+    const { proxy, upstream } = await setup({ streamIdleTimeoutMs: 50 });
+    const res = await fetch(`${proxy.url}/proxy`, { headers: { 'x-target-url': `${upstream.url}/hang` } });
+    await expect(res.text()).rejects.toThrow();
+    await upstream.aborted;
+  });
+
+  it('allows long active SSE streams and supports disabling the byte cap', async () => {
+    const { proxy, upstream } = await setup({ maxResponseBytes: 0, streamIdleTimeoutMs: 70 });
+    const res = await fetch(`${proxy.url}/proxy`, { headers: { 'x-target-url': `${upstream.url}/stream` } });
+    expect(await res.text()).toContain('data: [DONE]');
+  });
+
+  it('counts decoded bytes rather than characters and allows an exact-size response', async () => {
+    for (const limit of [5, 6]) {
+      const { proxy } = await setup({ maxResponseBytes: limit, fetchImpl: async () => new Response('中文') });
+      const read = async () => (await fetch(`${proxy.url}/proxy`, { headers: { 'x-target-url': 'https://example.com/' } })).text();
+      if (limit === 6) expect(await read()).toBe('中文');
+      else await expect(read()).rejects.toThrow();
+    }
+  });
+
+  it('does not treat downstream backpressure as upstream idle time', async () => {
+    const size = 8 * 1024 * 1024;
+    let produced = 0;
+    const { proxy } = await setup({ streamIdleTimeoutMs: 40, fetchImpl: async () => new Response(new ReadableStream({
+      pull(controller) {
+        if (produced === size) { controller.close(); return; }
+        const chunk = new Uint8Array(64 * 1024).fill(120);
+        produced += chunk.length;
+        controller.enqueue(chunk);
+      },
+    })) });
+    const received = await new Promise<number>((resolve, reject) => {
+      const req = http.get(`${proxy.url}/proxy`, { headers: { 'x-target-url': 'https://example.com/' } }, (res) => {
+        let bytes = 0;
+        res.pause();
+        const timer = setTimeout(() => res.resume(), 180);
+        res.on('data', (chunk: Buffer) => { bytes += chunk.length; });
+        res.on('error', reject);
+        res.on('close', () => clearTimeout(timer));
+        res.on('end', () => resolve(bytes));
+      });
+      req.on('error', reject);
+    });
+    expect(received).toBe(size);
+  });
+
+  it('cancels a body stalled before its first chunk and clears the idle timer on completion', async () => {
+    let canceled = false;
+    const stalled = await setup({ streamIdleTimeoutMs: 30, fetchImpl: async () => new Response(new ReadableStream({
+      cancel() { canceled = true; },
+    })) });
+    const res = await fetch(`${stalled.proxy.url}/proxy`, { headers: { 'x-target-url': 'https://example.com/' } });
+    await expect(res.text()).rejects.toThrow();
+    expect(canceled).toBe(true);
+    let signal: AbortSignal | undefined | null;
+    const finished = await setup({ streamIdleTimeoutMs: 30, fetchImpl: async (_url, init) => {
+      signal = init?.signal;
+      return new Response('done');
+    } });
+    const done = await fetch(`${finished.proxy.url}/proxy`, { headers: { 'x-target-url': 'https://example.com/' } });
+    expect(await done.text()).toBe('done');
+    await new Promise((r) => setTimeout(r, 70));
+    expect(signal?.aborted).toBe(false);
+  });
   it('refuses to bind to non-loopback addresses', async () => {
     await expect(startProxy({ host: '0.0.0.0', port: 0, logger: null })).rejects.toThrow(/non-loopback/);
     expect(typeof createProxyHandler()).toBe('function');

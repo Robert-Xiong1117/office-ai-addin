@@ -4,13 +4,13 @@
 
 ## 总体结论
 
-本轮完成代码审查、真实本地 HTTP 联调、Orca 内置浏览器端到端交互及修复回归。确认并修复 **13 项问题：高 1、中 9、低 3**；严重级别为本轮风险判断，不是正式 CVSS 评分。最终 **15 个测试文件、191 项测试全部通过**（原有套件 144 项，新增 47 项），类型检查、生产构建、清单验证及 doctor 均成功退出。
+本轮完成代码审查、真实本地 HTTP 联调、Orca 内置浏览器端到端交互及修复回归。确认并修复 **13 项问题：高 1、中 9、低 3**；严重级别为本轮风险判断，不是正式 CVSS 评分。首轮 **15 个测试文件、191 项测试全部通过**（原有套件 144 项，新增 47 项）；残余风险加固后共 **202 项测试通过**，类型检查、生产构建、清单验证及 doctor 均成功退出。
 
 所有模型请求均指向本机 Mock 服务，使用假 Key，未调用真实收费模型 API。实际浏览器包含 OpenAI 兼容、Anthropic、Gemini、Ollama 四种连接器；不是仅用 fetch stub 或 DOM 单元测试代替浏览器操作。
 
 **交付边界：**真实 Word 宿主加载不在“通过”结论之内。本机 Word 已安装，但缺少开发 HTTPS 证书；本轮完成 Word 适配器的 fake Word.run 回归、清单验证、doctor 和侧载 dry-run，未安装证书、未改动用户 Word 的侧载目录。
 
-修复已提交本分支；具体提交号由最终交付消息提供，也可通过 `git log -1 --format=%h` 查看。未合并 main，未推送远端。
+修复提交号与本地 main 快进合并结果由最终交付消息提供，也可通过 `git log -1 --format=%h` 查看；不推送远端。
 
 ## 已确认问题及修复
 
@@ -37,7 +37,7 @@
 - **代理：**只监听 loopback；拒绝非法协议、URL 内嵌凭据、缺少目标、未知路径、异源请求及超大请求体；可配置主机白名单。移除 Cookie/Origin/Referer、hop-by-hop 头、上游 Set-Cookie 和上游 CORS；保留协议所需鉴权头。pipeline 以流式方式传递响应，验证 2 MiB 响应完整传输及上游异常断流终止。客户端取消触发 AbortController，计时器释放。
 - **协议：**检查 OpenAI messages/stream/max_tokens、Anthropic system 合并与消息路径/鉴权版本、Gemini systemInstruction/contents/模型名编码与 header Key、Ollama `/api/tags` 模型发现和 `/v1/chat/completions` 对话。既有测试覆盖 SSE 粘包、DONE、错误事件、usage、无效 JSON 和协议解析。
 - **Markdown：**React 元素渲染而非 innerHTML；HTML/SVG/onerror 原样显示，链接协议白名单，HTML 序列化转义，代码块不能逃逸。真实回复攻击载荷见下节。
-- **存储：**损坏 JSON、缺字段、错误字段类型、容量不足及禁用存储已回归；用户 Key 按现有产品设计存于本机 localStorage，不是加密凭据库。
+- **存储：**损坏 JSON、缺字段、错误字段类型、容量不足及禁用存储已回归；默认 Key 存于本机 localStorage；可选 ephemeralKey 仅保存于页面内存，不是加密凭据库。
 - **Office/脚本：**读取选区、全文、上下文、替换、逐段插入、空选区批注拒绝、WordApi 1.4 批注能力判断；长文本和特殊字符。doctor 只读；sideload 保留其他插件，支持重复安装、不同 Id 拒绝、dry-run 与临时目录隔离回归。Excel/PowerPoint 仍是早期适配层，本次未做其真实宿主交互认证。
 
 ## 四协议 × 真实代理联调矩阵
@@ -72,7 +72,7 @@ OpenAI 的模型列表 404 会尝试 1-token 非流式 chat fallback；失败路
 
 Console **并非零输出**：Office.js 在非 Office 浏览器中产生预期 warning（含 `externalNativeFunctionExists is not a function` 的诊断文本），以及“loaded outside of Office client”；另有 React DevTools 提示和修改源码期间 Vite HMR debug。这些没有被误报为本应用未捕获异常。故意的 HTTP 401/404 等负向测试在 Node 集成测试中执行，未混入上述正常浏览器路径的“零 404”统计。
 
-## 最终自动化验证
+## 首轮自动化验证（加固前）
 
 | 命令 | 真实输出摘要 |
 | --- | --- |
@@ -91,7 +91,19 @@ Console **并非零输出**：Office.js 在非 Office 浏览器中产生预期 w
 
 - 测试标签页已关闭；Mock/代理进程与 Vite 收到 SIGTERM 后退出；检查 19341、19342、19343 不再监听，主动重新绑定验证释放。临时驱动程序位于 `/tmp` 并删除；复用 fixture 留在 `tests/`，由 `npm test` 自动启动和清理。
 - 真正的 Word WebView、HTTPS mixed-content 与证书信任、真实 Word 选区/批注 API 仍需用户准备证书后做宿主验收；本报告没有把 fake Word 测试等同真实 Word 实测。
-- 默认代理允许访问任意 HTTP(S) 上游，以支持本地 Ollama；它不是阻止内网目的地址的通用 SSRF 沙箱。需要收窄目标时配置 `PROXY_ALLOWED_HOSTS`；没有实现 DNS 地址固定或网络层出站隔离。不要把 `PROXY_ALLOWED_ORIGINS=*` 当默认部署方案。
-- 禁止重定向是有意兼容性变化；部分网关需要填写最终规范 API 地址。Key 仍按现有设计明文保存在用户 localStorage；存储不可用时内存会话可继续操作，但跨刷新保存无法保证。
-- 大响应体通过背压流式传输，没有为合法长回答设置总字节硬限制；未以持续无限流或操作系统内存压力进行破坏性压测。
+- 默认代理已拒绝已知元数据/链路本地 URL 主机，保留本地 Ollama 与公网 API；它不是通用 SSRF 沙箱。需要进一步收窄目标时配置 `PROXY_ALLOWED_HOSTS`；没有实现 DNS 地址固定或网络层出站隔离。不要把 `PROXY_ALLOWED_ORIGINS=*` 当默认部署方案。
+- 禁止重定向是有意兼容性变化；部分网关需要填写最终规范 API 地址。Key 默认明文保存在用户 localStorage，可开启仅本次会话保存以避免密钥持久化；刷新或关闭后需重新输入。存储不可用时内存会话可继续操作，但跨刷新保存无法保证。
+- 大响应体保留背压传输，并默认限制为 32 MiB、上游读空闲 120 秒；可配置或禁用。未进行操作系统内存压力破坏性压测。
 - 四协议 Mock 证实了本项目的协议构造、解析和传输；不证明每个真实供应商账号权限、区域配额或其最新线上模型行为。
+
+## 残余风险收口（基线 f74c3cb）
+
+本轮新增 11 项测试，共 15 个文件、202 项测试全部通过；未访问真实模型服务，新增 UI 验证为 React/jsdom 回归，不另声称真实 Word 或浏览器 E2E。
+
+| 风险 | 实现 | 回归证据 |
+| --- | --- | --- |
+| 无界响应与中途停滞 | PROXY_MAX_RESPONSE_BYTES 默认 33554432（解码后字节），PROXY_STREAM_IDLE_TIMEOUT_MS 默认 120000；0 可禁用。超限/超时取消 reader、AbortController 和下游连接，并释放计时器；空闲计时仅覆盖 reader.read，排除背压等待。 | 超限断流及上游 socket 关闭、首块/中途停滞取消、精确字节边界与中文、多块 SSE、8 MiB 慢下游暂停、正常完成无延迟 abort；环境变量非法值拒绝。 |
+| 默认元数据/链路本地访问 | 拒绝 169.254/16、fe80::/10、IPv4-mapped IPv6、fd00:ec2::254、metadata.google.internal / metadata.goog；规范化大小写/尾点/IPv6，只允许显式白名单覆盖。 | URL 单测含十六进制 IPv4 与 mapped IPv6；真实代理返回 403 且 fetch 未执行，显式放行成功，本地/公网目标仍通过。 |
+| API Key 持久化 | 连接器新增默认关闭的 ephemeralKey；开启时所有配置持久化路径把 apiKey 写为空字符串，运行期保留于内存，刷新清空。编辑器说明默认明文保存与会话生命周期。 | 默认兼容、持久转会话、复制/切模型/激活仍不落 Key、关闭选项恢复持久化；UI 勾选后切预设不丢选项，保存前后鉴权与测试连接可用，localStorage 无密钥且新 store 密钥为空。 |
+
+本轮最终验证：`npm run typecheck`、`npm test`（202/202）、`npm run build`（48 modules，JS 302.79 kB / gzip 94.99 kB）、`npm run validate:manifest`（The manifest is valid.）、`npm run doctor`、`git diff --check` 均退出 0。doctor 仍提示缺少 HTTPS 开发证书，用户需本机手动运行 `npx office-addin-dev-certs install` 并完成系统授权；本轮未安装证书。

@@ -44,6 +44,25 @@ describe('ProviderRegistry', () => {
 });
 
 describe('ProviderConfigStore', () => {
+  it('keeps ephemeral keys usable in memory but omits them on every persistence path', () => {
+    const storage = new MemoryStorage();
+    const store = new ProviderConfigStore(storage);
+    const p = store.upsert(input());
+    expect(storage.getItem(STORAGE_KEY)).toContain(p.apiKey);
+    store.upsert({ ...p, ephemeralKey: true });
+    store.setModels(p.id, ['a']);
+    store.setActive(p.id);
+    const copy = store.duplicate(p.id)!;
+    expect(copy.ephemeralKey).toBe(true);
+    expect(copy.apiKey).toBe(p.apiKey);
+    expect(store.getActive()?.apiKey).toBe(p.apiKey);
+    expect(storage.getItem(STORAGE_KEY)).not.toContain(p.apiKey);
+    const reloaded = new ProviderConfigStore(storage);
+    expect(reloaded.get(p.id)).toMatchObject({ apiKey: '', ephemeralKey: true });
+    expect(reloaded.list()).toHaveLength(2);
+    store.upsert({ ...store.get(p.id)!, ephemeralKey: false });
+    expect(new ProviderConfigStore(storage).get(p.id)?.apiKey).toBe(p.apiKey);
+  });
   it('persists, reloads, activates and removes configs', () => {
     const storage = new MemoryStorage();
     const store = new ProviderConfigStore(storage);

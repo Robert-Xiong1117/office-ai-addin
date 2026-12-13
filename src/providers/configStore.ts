@@ -103,11 +103,13 @@ export class ProviderConfigStore {
       const providers = Array.isArray(parsed.providers)
         ? parsed.providers.filter((p): p is ProviderConfig => !!p && typeof p.id === 'string' && VALID_KINDS.includes(p.kind)
           && ['name', 'baseUrl', 'apiKey', 'model'].every((key) => typeof p[key as keyof ProviderConfig] === 'string')
+          && (p.ephemeralKey === undefined || typeof p.ephemeralKey === 'boolean')
           && (p.systemPrompt === undefined || typeof p.systemPrompt === 'string')
           && (p.temperature === undefined || typeof p.temperature === 'number')
           && (p.maxTokens === undefined || typeof p.maxTokens === 'number')
           && (p.models === undefined || (Array.isArray(p.models) && p.models.every((m: unknown) => typeof m === 'string'))))
         : [];
+      for (const p of providers) if (p.ephemeralKey) p.apiKey = '';
       const activeId = providers.some((p) => p.id === parsed.activeId && isEnabled(p))
         ? parsed.activeId!
         : (providers.find(isEnabled)?.id ?? null);
@@ -128,7 +130,7 @@ export class ProviderConfigStore {
   }
 
   private persist() {
-    try { this.storage.setItem(STORAGE_KEY, JSON.stringify(this.settings)); }
+    try { this.storage.setItem(STORAGE_KEY, JSON.stringify({ ...this.settings, providers: this.settings.providers.map((p) => p.ephemeralKey ? { ...p, apiKey: '' } : p) })); }
     catch { /* Preserve usable in-memory settings when storage is unavailable/full. */ }
     const snapshot = this.getSettings();
     for (const l of this.listeners) l(snapshot);

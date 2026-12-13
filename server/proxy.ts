@@ -23,6 +23,7 @@ import http from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, Server, ServerResponse } from 'node:http';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
@@ -51,16 +52,20 @@ export type ProxyErrorType =
 export interface ProxyOptions {
   /** Browser origins allowed to use the proxy. `['*']` allows any origin. */
   allowedOrigins?: string[];
-  /** Optional allow-list of upstream hostnames (exact or `*.suffix`). Empty = any host. */
+  /** Optional allow-list (exact or `*.suffix`); empty blocks known metadata/link-local targets. */
   allowedHosts?: string[];
   /** Upstream fetch (injected in tests). */
   fetchImpl?: typeof fetch;
   /** Log sink; receives one sanitized line per request. Defaults to console.log. Pass null to silence. */
   logger?: ((line: string) => void) | null;
-  /** Abort if the upstream sends no response headers within this time. Streaming bodies are not limited. */
+  /** Abort if the upstream sends no response headers within this time. */
   upstreamTimeoutMs?: number;
   /** Maximum request body accepted from the client. */
   maxBodyBytes?: number;
+  /** Total decoded response bytes; 0 disables the limit. */
+  maxResponseBytes?: number;
+  /** Time awaiting an upstream chunk, excluding downstream backpressure; 0 disables. */
+  streamIdleTimeoutMs?: number;
 }
 
 const HOP_BY_HOP = new Set([
@@ -95,7 +100,22 @@ export function isLoopbackHost(host: string): boolean {
   return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
 }
 
-export type TargetCheck = { ok: true; url: URL } | { ok: false; reason: string };
+const blockedAddresses = new BlockList();
+blockedAddresses.addSubnet('169.254.0.0', 16, 'ipv4');
+blockedAddresses.addSubnet('fe80::', 10, 'ipv6');
+blockedAddresses.addAddress('fd00:ec2::254', 'ipv6');
+const normalizeHost = (host: string) => {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  return isIP(h) === 6 ? new URL(`http://[${h}]`).hostname.slice(1, -1) : h;
+};
+/** Exact allow-list entries go through the same WHATWG host parsing as targets (e.g. 0xa9fea9fe → 169.254.169.254). */
+const normalizePattern = (raw: string) => {
+  const p = normalizeHost(raw.trim());
+  if (p.startsWith('*.')) return p;
+  try { return normalizeHost(new URL(`http://${isIP(p) === 6 ? `[${p}]` : p}`).hostname); } catch { return p; }
+};
+
+export type TargetCheck = { ok: true; url: URL } | { ok: false; reason: string; forbidden?: boolean };
 
 /** Only absolute http(s) URLs without embedded credentials are accepted. */
 export function validateTarget(raw: string | undefined, allowedHosts: string[] = []): TargetCheck {
@@ -110,13 +130,16 @@ export function validateTarget(raw: string | undefined, allowedHosts: string[] =
     return { ok: false, reason: `protocol ${url.protocol} is not allowed (http/https only)` };
   }
   if (url.username || url.password) return { ok: false, reason: 'credentials in target URL are not allowed' };
+  const host = normalizeHost(url.hostname);
   if (allowedHosts.length) {
-    const host = url.hostname.toLowerCase();
     const allowed = allowedHosts.some((p) => {
-      const pat = p.trim().toLowerCase();
+      const pat = normalizePattern(p);
       return pat.startsWith('*.') ? host === pat.slice(2) || host.endsWith(pat.slice(1)) : host === pat;
     });
     if (!allowed) return { ok: false, reason: `host ${host} is not in PROXY_ALLOWED_HOSTS` };
+  } else if (host === 'metadata.google.internal' || host === 'metadata.goog'
+    || (isIP(host) !== 0 && blockedAddresses.check(host, isIP(host) === 6 ? 'ipv6' : 'ipv4'))) {
+    return { ok: false, forbidden: true, reason: 'metadata/link-local target requires explicit PROXY_ALLOWED_HOSTS permission' };
   }
   return { ok: true, url };
 }
@@ -185,6 +208,8 @@ export function createProxyHandler(options: ProxyOptions = {}) {
   const log = options.logger === undefined ? (line: string) => console.log(line) : options.logger;
   const timeoutMs = options.upstreamTimeoutMs ?? 60_000;
   const maxBody = options.maxBodyBytes ?? 20 * 1024 * 1024;
+  const maxResponse = options.maxResponseBytes ?? 32 * 1024 * 1024;
+  const idleTimeout = options.streamIdleTimeoutMs ?? 120_000;
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const started = Date.now();
@@ -234,8 +259,9 @@ export function createProxyHandler(options: ProxyOptions = {}) {
     const rawTarget = req.headers[TARGET_HEADER];
     const check = validateTarget(Array.isArray(rawTarget) ? rawTarget[0] : rawTarget, allowedHosts);
     if (!check.ok) {
-      log?.(`[proxy] ${method} → 400 ${check.reason}`);
-      sendError(res, 400, check.reason.includes('PROXY_ALLOWED_HOSTS') ? 'host_not_allowed' : 'invalid_target', check.reason);
+      const status = check.forbidden ? 403 : 400;
+      log?.(`[proxy] ${method} → ${status} ${check.reason}`);
+      sendError(res, status, check.reason.includes('PROXY_ALLOWED_HOSTS') ? 'host_not_allowed' : 'invalid_target', check.reason);
       return;
     }
     const target = check.url;
@@ -312,12 +338,43 @@ export function createProxyHandler(options: ProxyOptions = {}) {
 
     let outcome = `${upstream.status}`;
     if (upstream.body && method !== 'HEAD') {
+      const reader = upstream.body.getReader();
+      let idleTimer: ReturnType<typeof setTimeout> | undefined;
+      const cancelReader = () => { void reader.cancel().catch(() => {}); };
+      ctrl.signal.addEventListener('abort', cancelReader, { once: true });
+      async function* chunks() {
+        let bytes = 0;
+        try {
+          while (!ctrl.signal.aborted) {
+            // Only time pending reads: a slow downstream must not trigger upstream idle timeout.
+            if (idleTimeout > 0) idleTimer = setTimeout(() => ctrl.abort(), idleTimeout);
+            let chunk: ReadableStreamReadResult<Uint8Array>;
+            try { chunk = await reader.read(); }
+            finally { clearTimeout(idleTimer); }
+            if (ctrl.signal.aborted) throw new Error('upstream aborted');
+            if (chunk.done) break;
+            bytes += chunk.value.byteLength;
+            if (maxResponse > 0 && bytes > maxResponse) {
+              ctrl.abort();
+              throw new Error('response byte limit exceeded');
+            }
+            yield chunk.value;
+          }
+        } finally {
+          clearTimeout(idleTimer);
+          await reader.cancel().catch(() => {});
+          reader.releaseLock();
+        }
+      }
       try {
-        await pipeline(Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream), res);
+        await pipeline(Readable.from(chunks(), { objectMode: false }), res, { signal: ctrl.signal });
       } catch {
         outcome += clientGone ? ' (client aborted)' : ' (stream error)';
         ctrl.abort();
         if (!res.destroyed) res.destroy();
+      } finally {
+        clearTimeout(idleTimer);
+        ctrl.signal.removeEventListener('abort', cancelReader);
       }
     } else {
       res.end();
@@ -379,6 +436,12 @@ export async function startProxy(options: StartOptions = {}): Promise<RunningPro
 }
 
 const splitList = (v: string | undefined) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined);
+function nonnegativeEnv(value: string | undefined, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  const n = Number(value);
+  if (!value.trim() || !Number.isSafeInteger(n) || n < 0) throw new Error(`${name} must be a nonnegative integer`);
+  return n;
+}
 
 /** Options from environment variables (used by the CLI and the Vite dev plugin). */
 export function optionsFromEnv(env: Record<string, string | undefined> = process.env): StartOptions {
@@ -390,6 +453,8 @@ export function optionsFromEnv(env: Record<string, string | undefined> = process
     port: env.PROXY_PORT ? Number(env.PROXY_PORT) : DEFAULT_PORT,
     allowedOrigins: splitList(env.PROXY_ALLOWED_ORIGINS),
     allowedHosts: splitList(env.PROXY_ALLOWED_HOSTS),
+    maxResponseBytes: nonnegativeEnv(env.PROXY_MAX_RESPONSE_BYTES, 'PROXY_MAX_RESPONSE_BYTES'),
+    streamIdleTimeoutMs: nonnegativeEnv(env.PROXY_STREAM_IDLE_TIMEOUT_MS, 'PROXY_STREAM_IDLE_TIMEOUT_MS'),
     tls,
   };
 }
