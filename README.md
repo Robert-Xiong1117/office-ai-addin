@@ -1,16 +1,16 @@
 # Office AI Addin — 多模型 AI 文档助手（Office.js Taskpane）
 
-在 Word 侧边栏中提供**多轮聊天窗口**，接入多个大模型连接器（OpenAI / Claude / Gemini / DeepSeek / 阿里百炼 /
+在 Word、Excel 与 PowerPoint 侧边栏中提供**多轮聊天窗口**，接入多个大模型连接器（OpenAI / Claude / Gemini / DeepSeek / 阿里百炼 /
 OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文作为上下文，流式生成润色、翻译、总结、续写、审阅等结果，
 并在每条回答下**一键写回**文档（替换选区 / 插入后方 / 添加批注）。自带**本地轻量 CORS 代理**，解决 Office WebView 跨域问题。
-首期打通 Word，Excel / PowerPoint 已有适配接口与基础实现。
+支持 Word 文档编辑、Excel 结构化表格/公式读写、PowerPoint 幻灯片大纲读取与生成。
 
 技术栈：TypeScript · React 19 · Vite · Vitest · Office.js（`@types/office-js`）· XML manifest。运行时依赖仅 `react` / `react-dom`。
 
 ## 目录结构
 
 ```
-├── manifest.xml               # Word Taskpane 清单（侧载用，默认指向 https://localhost:3000）
+├── manifest.xml               # Word / Excel / PowerPoint Taskpane 清单（侧载用，默认指向 https://localhost:3000）
 ├── index.html                 # Taskpane 入口，从官方 CDN 加载 office.js
 ├── public/assets/             # 图标（16/32/64/80/128）
 ├── src/
@@ -29,8 +29,8 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │   ├── office/                # Office 宿主适配层
 │   │   ├── types.ts           #   OfficeDocumentAdapter 接口、能力声明（含 trackChanges）、WriteOptions
 │   │   ├── word.ts            #   WordDocumentAdapter（Word.run，可注入 runner；修订模式写入并恢复原开关）
-│   │   ├── excel.ts           #   ExcelDocumentAdapter（选区/已用区域读写，TSV 交换）
-│   │   ├── powerpoint.ts      #   PowerPointDocumentAdapter（Common API 读写选区，占位）
+│   │   ├── excel.ts           #   ExcelDocumentAdapter（结构化读写、公式、相邻插入与批注）
+│   │   ├── powerpoint.ts      #   PowerPointDocumentAdapter（选区、整套文本大纲、文本框与新建页）
 │   │   ├── mock.ts            #   MockDocumentAdapter（浏览器独立调试，记录修订写入）
 │   │   └── detect.ts          #   宿主检测 + 适配器工厂（无 Office/超时自动回退 Mock）
 │   ├── core/                  # 文档 AI 编排、多轮对话与动作引擎
@@ -107,7 +107,7 @@ npm run dev:proxy    # 同上，并在同一进程中启动本地 CORS 代理（
 | 键盘与滚动 | Enter 发送、Shift+Enter 换行（输入法组字时不误发）；流式输出自动跟随到底部，用户向上滚动后不再抢滚动条，发送新消息时恢复跟随。 |
 | 文档上下文 | “+ 选区（N 字）”/“+ 全文”把当前选区或全文快照挂为附件（显示字数、≈Token 估算、截断提示，可单独移除），附件随该回合保存，可在消息中展开查看。较早回合的附件会被截短以节省 token，最新回合完整发送。超出单次预算的长文见下文“长文档分段挂载”。 |
 | 快捷动作 | 润色 / 总结 / 翻译（可选目标语言）/ 续写 / 审阅 作为对话回合运行，自动附带所需上下文（选区 + 前后文或全文），流式输出到聊天窗口。 |
-| 写回文档 | 每条回答下方“替换选区 / 插入后方 / 添加批注”，按宿主能力启用（不支持时置灰并提示），快捷动作的建议方式高亮；结果以内联状态反馈（✓ 已替换选区 / 失败原因）。普通对话回答会先转为纯文本（去除 Markdown 标记）再写入。 |
+| 写回文档 | 每条回答下方“替换选区 / 插入后方 / 添加批注”，按宿主能力启用（不支持时置灰并提示），快捷动作的建议方式高亮；结果以内联状态反馈（✓ 已替换选区 / 失败原因）。Word 普通对话回答先转为纯文本；Excel / PowerPoint 保留表格与大纲语法供宿主解析。 |
 | 修订模式写入 | 输入区上方的「修订模式写入」开关（偏好持久化在 `office-ai-addin.prefs.trackChanges.v1`，存储不可用时仅本次会话生效）。开启后“替换选区 / 插入后方”以 Word 修订（Track Changes）写入，按钮带 ✎ 标记，反馈为“✓ 已以修订模式替换选区”。不支持的宿主下开关置灰并悬停提示原因。 |
 | 写回前对比 | 回答下方「对比差异」展开预览：对比**当前选区**与 AI 建议内容（无选区时回退到该回合挂载的选区快照并提示先重新选中；两者都没有时明确提示将插入到光标处），红色删除线 / 绿色新增、`+N / -M 字` 统计，可切换 词 / 字 / 段落 粒度；面板内直接「修订模式替换」「直接替换」或「取消」。所有内容以纯文本节点渲染。 |
 
@@ -117,6 +117,27 @@ npm run dev:proxy    # 同上，并在同一进程中启动本地 CORS 代理（
 - `WordDocumentAdapter` 通过 `Office.context.requirements.isSetSupported('WordApi', '1.5')` 检测支持。修订写入时先读取并保存 `document.changeTrackingMode`，切换到 `Word.ChangeTrackingMode.trackAll` 后写入，并在 `try / finally` 中恢复原值；若同一批次中的恢复同步失败，会在新的 `Word.run` 中再尝试一次，尽力避免改动用户文档的修订开关。
 - 宿主不支持（Word < WordApi 1.5、Excel、PowerPoint）时抛出结构化的 `TrackChangesUnsupportedError`（`code: 'TRACK_CHANGES_UNSUPPORTED'`、`host`、`requirement`），**不会静默降级为普通写入**。
 - Browser Mock 会把修订写入记录为修订条目（替换/插入、删除原文、插入新文、作者、时间戳），在“模拟文档”面板的「修订记录」中以红色删除线 / 绿色高亮展示；点击条目可选中对应文本，后续写入会同步平移条目位置。
+
+### Excel / PowerPoint 宿主能力
+
+| 宿主 | 读取与写回 | API 门槛 |
+| --- | --- | --- |
+| Excel | 选区地址、工作表名、values/formulas 矩阵与 Markdown 表格；活动表 UsedRange 摘要；公式、Markdown/TSV/JSON 二维表格写回；选区下方/右侧插入；首单元格批注 | 基础读写 ExcelApi 1.2（范围缩放）；UsedRange 空对象读取 1.4；批注 1.10 |
+| PowerPoint | 选中文字或文本形状、当前页大纲、全演示文稿页码与文本概览；替换选中文字、当前页追加文本框；JSON/分页大纲新建页并写标题与要点 | Common API 选中文字；文本形状和新建页 1.4（slides.add 本身为 1.3）；当前页/形状选区 1.5 |
+
+快捷动作自动切换：Excel「生成公式 / 清洗表格 / 解释数据」，PowerPoint「提炼要点 / 生成讲稿 / 扩充大纲」。Word 原有动作不变。旧版 Office 不支持的操作会禁用或返回所需 API 版本，不静默丢弃内容。
+
+Excel 写回从选区左上角开始，不能超出当前选区；较小结果只更新对应子区域，保留其余单元格。不规则二维表格补空值；每次最多 10,000 个单元格、每格最多 32,767 字符。相邻区域必须为空，公式结果为空的已有单元格也不会覆盖。默认插入下方；适配器支持 `insertAfterSelection(text, { placement: 'right' })`。表格中以 `= + - @` 开头的字符串按文本写入，JSON 数值保留数值类型；独立 `=SUM(B2:B3)` 为明确公式输入。`allowFormulas: true` 可显式开启表格公式；外部工作簿引用、DDE 及常见外部数据函数会被拒绝，该检查不是完整公式沙箱。结构化读取最多采样前 100 行、50 列并标记截断，不代表读取整个大表。
+
+PowerPoint「追加文本 / 新建页」将普通文字写入当前页文本框；JSON 或 `#` / `##` 标题、`---` 分页大纲创建新页。例如：
+
+```json
+[{ "title": "研究结果", "bullets": ["发现一", "发现二"] }]
+```
+
+每次最多 30 页，每页最多 20 个要点。标题摘要取首个非空文本形状；不读取图片 OCR、图表、表格、分组形状或备注页。讲稿写入文本框，非演讲者备注。文本框使用固定位置，可能与已有形状重叠，需在 PowerPoint 中调整排版；新建页使用宿主默认布局。多批次宿主写入不是事务，Office 中途报错可能留下部分新建页。未进行真实 Excel / PowerPoint 桌面端实测。
+
+浏览器调试 Excel：运行开发服务器后打开 `http://localhost:3000/?mockHost=excel`（启用证书时使用 HTTPS），页面下方「Excel 模拟表格」可设置选区、写入数据并刷新结果。模拟器复用实际 Excel 适配器和表格解析逻辑，只保存公式，不计算结果；无 Office 宿主时才启用，不会覆盖真实宿主。
 
 ### 长文档分段挂载与上下文预算
 
@@ -251,6 +272,28 @@ npm run sideload:mac               # 3. 写入 ~/Library/Containers/com.microsof
 2. 打开 Word 网页版文档 → “开始” → “加载项” → “更多加载项” → “我的加载项” → **上传我的加载项**，选择 `manifest.xml`。
 3. 使用浏览器 DevTools 直接调试任务窗格 iframe。
 
+### Excel / PowerPoint 侧载
+
+同一份 `manifest.xml` 包含 Document、Workbook、Presentation 三个宿主及各自的「开始 → AI 助手」入口；不再全局要求 WordApi。先安装开发证书并启动 HTTPS 开发服务器，再选择目标宿主。
+
+Windows / 支持自动调试的桌面环境：
+
+```bash
+npx --yes office-addin-debugging start manifest.xml desktop --app excel
+npx --yes office-addin-debugging start manifest.xml desktop --app powerpoint
+```
+
+macOS：先安装并启动一次目标 Office 应用，再显式指定其 `wef` 目录（此脚本默认仍为 Word，终端通用提示中的 Word 应替换为目标应用）：
+
+```bash
+npm run sideload:mac -- --wef-dir "$HOME/Library/Containers/com.microsoft.Excel/Data/Documents/wef"
+npm run sideload:mac -- --wef-dir "$HOME/Library/Containers/com.microsoft.Powerpoint/Data/Documents/wef"
+```
+
+重启目标应用，打开工作簿/演示文稿，从「开始 → AI 助手」或「插入 → 我的加载项」进入；卸载时对相同路径运行 `npm run unsideload:mac -- --wef-dir <目录>`。网页版在 Excel/PowerPoint 中打开文件，通过「加载项 → 我的加载项 → 上传我的加载项」选择 XML；租户策略需允许开发侧载。参考 [微软 Mac 侧载说明](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac) 与 [官方调试 CLI](https://github.com/OfficeDev/Office-Addin-Scripts/blob/master/packages/office-addin-debugging/README.md)。
+
+建议验收：Excel 选 A1:B3 → 读取选区 → 清洗表格 → 写入选区 → 在空白下方生成公式 → 给首单元格批注；PowerPoint 选中文字 → 提炼要点 → 追加文本框 → 扩充大纲 → 新建页。生成内容先在聊天中检查，宿主 API/布局差异仍需在目标桌面版本验证。
+
 ### 部署到生产
 
 1. `npm run build`，将 `dist/` 部署到任意 HTTPS 静态托管。
@@ -270,7 +313,7 @@ npm run sideload:mac               # 3. 写入 ~/Library/Containers/com.microsof
 
 - **Word 能力深化**：保留格式的 HTML/OOXML 插入、按修订逐条接受/拒绝、批注线程回复。
 - **长文档**：基于已有分块的 map-reduce 全文摘要、多段同时挂载、按模型上下文窗口自动推荐预算。
-- **Excel / PowerPoint**：公式解释与生成、表格清洗；幻灯片大纲生成、整套演示文稿读取（PowerPointApi 1.4+）。
+- **Excel / PowerPoint**：图表、格式保留与表格对象；幻灯片主题布局、备注页、分组形状和表格内容读取。
 - **Provider**：工具调用 / 结构化输出、多模态（图片）、请求重试与限流、用量统计与费用估算、Azure OpenAI / Bedrock 协议。
 - **聊天**：会话搜索与导出（Markdown / Word）、回答对比（多模型并行）、消息编辑后重发、长会话自动摘要压缩、IndexedDB 存储大附件。
 - **安全**：Key 加密存储（WebCrypto + 用户口令）或企业网关模式；Office `roamingSettings` 跨设备同步（非密钥项）。

@@ -125,9 +125,9 @@ export function buildChatMessages(turns: ChatTurn[], opts: { maxHistoryMessages?
 }
 
 /** Text to write into the document for an assistant turn. */
-export function textForApply(turn: Pick<ChatTurn, 'content' | 'actionId'>): string {
+export function textForApply(turn: Pick<ChatTurn, 'content' | 'actionId'>, host?: string): string {
   // Quick-action prompts ask for plain output; free chat answers are Markdown.
-  return turn.actionId ? cleanModelOutput(turn.content) : markdownToPlainText(cleanModelOutput(turn.content));
+  return turn.actionId || host === 'excel' || host === 'powerpoint' ? cleanModelOutput(turn.content) : markdownToPlainText(cleanModelOutput(turn.content));
 }
 
 export type BusyListener = (busy: boolean) => void;
@@ -267,7 +267,8 @@ export class ChatController {
 
   /** Write an assistant answer back into the document. */
   async apply(turn: Pick<ChatTurn, 'content' | 'actionId'>, mode: ApplyMode, opts: WriteOptions = {}): Promise<void> {
-    await this.assistant.apply(textForApply(turn), mode, opts);
+    const host = this.assistant.document.host;
+    await this.assistant.apply(textForApply(turn, host), mode, opts);
   }
 
   private async generate(

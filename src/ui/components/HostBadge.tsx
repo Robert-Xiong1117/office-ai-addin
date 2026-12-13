@@ -8,7 +8,7 @@ const LABELS: Record<HostInfo['host'], string> = {
 };
 
 export function HostBadge({ info }: { info: HostInfo }) {
-  const live = info.host !== 'mock';
+  const live = info.host !== 'mock' && !info.isMock;
   return (
     <span
       className={`badge ${live ? 'badge-live' : 'badge-mock'}`}
@@ -16,7 +16,7 @@ export function HostBadge({ info }: { info: HostInfo }) {
       data-testid="host-badge"
     >
       <span className="dot" />
-      <span className="badge-label">{live ? `Live · ${LABELS[info.host]}` : LABELS.mock}</span>
+      <span className="badge-label">{live ? `Live · ${LABELS[info.host]}` : info.isMock ? `Mock · ${LABELS[info.host]}` : LABELS.mock}</span>
     </span>
   );
 }

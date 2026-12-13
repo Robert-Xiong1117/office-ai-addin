@@ -1,92 +1,83 @@
-import {
-  TrackChangesUnsupportedError,
-  UnsupportedOperationError,
-  type WriteOptions,
-  truncateEnd,
-  type DocumentCapabilities,
-  type OfficeDocumentAdapter,
-  type ReadOptions,
-  type SelectionContext,
-} from './types';
+import { parseExcelData, serializeExcelRange } from './excelData';
+import { isSetSupported, type RequirementCheck } from './requirements';
+import { TrackChangesUnsupportedError, truncateEnd, type ExcelRangeData, type WriteOptions, type OfficeDocumentAdapter, type ReadOptions } from './types';
+export { fromTsv } from './excelData';
+export type ExcelRunner = <T>(fn: (ctx: Excel.RequestContext) => Promise<T>) => Promise<T>;
 
-/**
- * Excel adapter — early-stage implementation that demonstrates the extension point.
- * Cells are exchanged as tab-separated text (rows separated by newlines).
- */
 export class ExcelDocumentAdapter implements OfficeDocumentAdapter {
   readonly host = 'excel' as const;
-  readonly isLive = true;
-  readonly capabilities: DocumentCapabilities = {
-    readSelection: true,
-    readDocument: true,
-    replaceSelection: true,
-    insertAfterSelection: true,
-    addComment: false,
-    trackChanges: false,
-  };
-
-  getSelectedText(): Promise<string> {
-    return Excel.run(async (ctx) => {
-      const range = ctx.workbook.getSelectedRange();
-      range.load('text');
+  readonly isLive: boolean = true;
+  private run: ExcelRunner;
+  private supports: RequirementCheck;
+  constructor(opts: { run?: ExcelRunner; isSetSupported?: RequirementCheck } = {}) {
+    this.run = opts.run ?? ((fn) => Excel.run(fn));
+    this.supports = opts.isSetSupported ?? isSetSupported;
+  }
+  get capabilities() {
+    const base = this.supports('ExcelApi', '1.2');
+    return { readSelection: base, readDocument: this.supports('ExcelApi', '1.4'), replaceSelection: base, insertAfterSelection: base, addComment: this.supports('ExcelApi', '1.10'), trackChanges: false };
+  }
+  private require(version = '1.2') {
+    if (!this.supports('ExcelApi', version)) throw new Error('当前 Excel 不支持此操作，需要 ExcelApi ' + version);
+  }
+  private async read(used: boolean): Promise<ExcelRangeData | null> {
+    this.require(used ? '1.4' : '1.2');
+    return this.run(async (ctx) => {
+      const sheet = ctx.workbook.worksheets.getActiveWorksheet();
+      sheet.load('name');
+      const range = used ? sheet.getUsedRangeOrNullObject(true) : ctx.workbook.getSelectedRange();
+      range.load('address,rowCount,columnCount');
       await ctx.sync();
-      return toTsv(range.text);
+      if (range.isNullObject) return null;
+      const rows = Math.min(range.rowCount, 100), cols = Math.min(range.columnCount, 50);
+      const sample = range.getCell(0, 0).getResizedRange(rows - 1, cols - 1);
+      sample.load('values,formulas');
+      await ctx.sync();
+      return { address: range.address, worksheet: sheet.name, rowCount: range.rowCount, columnCount: range.columnCount,
+        values: sample.values, formulas: sample.formulas, truncated: rows < range.rowCount || cols < range.columnCount };
     });
   }
-
-  getDocumentText(opts: ReadOptions = {}): Promise<string> {
-    return Excel.run(async (ctx) => {
-      const used = ctx.workbook.worksheets.getActiveWorksheet().getUsedRangeOrNullObject(true);
-      used.load('text');
+  async getSelectedData(): Promise<ExcelRangeData> { return (await this.read(false))!; }
+  getUsedRangeData() { return this.read(true); }
+  async getSelectedText() { return serializeExcelRange(await this.getSelectedData()); }
+  async getDocumentText(opts: ReadOptions = {}) {
+    const data = await this.getUsedRangeData();
+    return data ? truncateEnd(serializeExcelRange(data), opts.maxChars) : '';
+  }
+  async getSelectionContext(opts: ReadOptions = {}) {
+    return { before: this.capabilities.readDocument ? await this.getDocumentText(opts) : '', selection: await this.getSelectedText(), after: '' };
+  }
+  replaceSelection(text: string, opts: WriteOptions = {}) { return this.write(text, false, opts); }
+  insertAfterSelection(text: string, opts: WriteOptions = {}) { return this.write(text, true, opts); }
+  private async write(text: string, adjacent: boolean, opts: WriteOptions) {
+    if (opts.trackChanges) throw new TrackChangesUnsupportedError('excel');
+    this.require();
+    const { grid, formula } = parseExcelData(text, opts.allowFormulas);
+    await this.run(async (ctx) => {
+      const selected = ctx.workbook.getSelectedRange();
+      selected.load('rowIndex,columnIndex,rowCount,columnCount');
       await ctx.sync();
-      return used.isNullObject ? '' : truncateEnd(toTsv(used.text), opts.maxChars);
-    });
-  }
-
-  async getSelectionContext(opts: ReadOptions = {}): Promise<SelectionContext> {
-    const [selection, sheet] = await Promise.all([this.getSelectedText(), this.getDocumentText(opts)]);
-    return { before: sheet, selection, after: '' };
-  }
-
-  /** Writes the text into the selected cells (TSV is split into the grid, anchored at top-left). */
-  replaceSelection(text: string, opts: WriteOptions = {}): Promise<void> {
-    if (opts.trackChanges) return Promise.reject(new TrackChangesUnsupportedError('excel'));
-    return Excel.run(async (ctx) => {
-      const grid = fromTsv(text);
-      const target = ctx.workbook
-        .getSelectedRange()
-        .getCell(0, 0)
-        .getResizedRange(grid.length - 1, Math.max(...grid.map((r) => r.length)) - 1);
-      target.values = padGrid(grid);
-      await ctx.sync();
-    });
-  }
-
-  insertAfterSelection(text: string, opts: WriteOptions = {}): Promise<void> {
-    if (opts.trackChanges) return Promise.reject(new TrackChangesUnsupportedError('excel'));
-    return Excel.run(async (ctx) => {
-      const grid = fromTsv(text);
-      const below = ctx.workbook.getSelectedRange().getLastRow().getOffsetRange(1, 0).getColumn(0);
-      const target = below.getResizedRange(grid.length - 1, Math.max(...grid.map((r) => r.length)) - 1);
-      target.values = padGrid(grid);
+      const dr = adjacent && opts.placement !== 'right' ? selected.rowCount : 0;
+      const dc = adjacent && opts.placement === 'right' ? selected.columnCount : 0;
+      if (!adjacent && (grid.length > selected.rowCount || grid[0].length > selected.columnCount)) throw new Error('数据大于选区，请扩大选区或选择插入下方/右侧');
+      if (selected.rowIndex + dr + grid.length > 1048576 || selected.columnIndex + dc + grid[0].length > 16384) throw new Error('写入区域超出 Excel 工作表边界');
+      const target = selected.getCell(0, 0).getOffsetRange(dr, dc).getResizedRange(grid.length - 1, grid[0].length - 1);
+      if (adjacent) {
+        target.load('values,formulas');
+        await ctx.sync();
+        if (target.formulas.some((r) => r.some((v) => v !== '' && v != null)) || target.values.some((r) => r.some((v) => v !== '' && v != null))) throw new Error('相邻区域已有内容，请先清空或选择其他空白区域');
+      }
+      if (formula) target.formulas = grid;
+      else target.values = grid;
       await ctx.sync();
     });
   }
-
-  addComment(): Promise<void> {
-    return Promise.reject(new UnsupportedOperationError('excel', 'addComment'));
+  async addComment(text: string) {
+    this.require('1.10');
+    if (!text.trim()) throw new Error('批注不能为空');
+    await this.run(async (ctx) => {
+      ctx.workbook.comments.add(ctx.workbook.getSelectedRange().getCell(0, 0), text);
+      await ctx.sync();
+    });
   }
-}
-
-function toTsv(text: string[][]): string {
-  return text.map((row) => row.join('\t')).join('\n');
-}
-
-export function fromTsv(text: string): string[][] {
-  return text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map((line) => line.split('\t'));
-}
-
-function padGrid(grid: string[][]): string[][] {
-  const width = Math.max(...grid.map((r) => r.length));
-  return grid.map((r) => [...r, ...Array(width - r.length).fill('')]);
 }

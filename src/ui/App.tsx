@@ -4,6 +4,8 @@ import { ChatController, type ResolvedConnector } from '../core/chat';
 import { ConversationStore } from '../core/conversations';
 import type { HostInfo } from '../office/detect';
 import { MockDocumentAdapter } from '../office/mock';
+import { MockExcelDocumentAdapter } from '../office/mockExcel';
+import { MockExcelPanel } from './components/MockExcelPanel';
 import type { OfficeDocumentAdapter } from '../office/types';
 import { isEnabled, type ProviderConfigStore } from '../providers/configStore';
 import { fetchForConnector } from '../providers/proxy';
@@ -108,6 +110,7 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
           <ChatPanel controller={controller} hasConnector={!!active} onOpenConnectors={() => setView('connectors')} />
         )}
         {adapter instanceof MockDocumentAdapter && <MockDocumentPanel adapter={adapter} />}
+        {adapter instanceof MockExcelDocumentAdapter && <MockExcelPanel adapter={adapter} />}
       </main>
     </div>
   );

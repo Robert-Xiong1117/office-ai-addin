@@ -1,6 +1,6 @@
 import { TrackChangesUnsupportedError, type ApplyMode, type OfficeDocumentAdapter, type WriteOptions } from '../office/types';
 import type { AIProvider, ChatMessage, TokenUsage } from '../providers/types';
-import { ActionRegistry, type ActionParams, type ContextScope } from './actions';
+import { ActionRegistry, actionsForHost, type ActionParams, type ContextScope } from './actions';
 import { buildMessages, cleanModelOutput, DEFAULT_SYSTEM_PROMPT, type DocumentContext } from './prompt';
 
 export interface AssistantOptions {
@@ -52,7 +52,7 @@ export class DocumentAssistant {
     private readonly adapter: OfficeDocumentAdapter,
     private readonly getProvider: () => AIProvider | undefined,
     options: AssistantOptions = {},
-    actions: ActionRegistry = new ActionRegistry(),
+    actions: ActionRegistry = new ActionRegistry(actionsForHost(adapter.host)),
   ) {
     this.actions = actions;
     this.opts = {

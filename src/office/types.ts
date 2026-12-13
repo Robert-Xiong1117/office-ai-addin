@@ -17,6 +17,10 @@ export interface DocumentCapabilities {
 
 /** Options for write-back operations. */
 export interface WriteOptions {
+  /** Excel: adjacent insertion direction (default below). */
+  placement?: 'below' | 'right';
+  /** Excel: allow formulas inside tables; default false. Standalone formulas are explicit. */
+  allowFormulas?: boolean;
   /** Record the write as a tracked change (revision) instead of a silent edit. */
   trackChanges?: boolean;
 }
@@ -46,9 +50,31 @@ export interface OfficeDocumentAdapter {
   replaceSelection(text: string, opts?: WriteOptions): Promise<void>;
   insertAfterSelection(text: string, opts?: WriteOptions): Promise<void>;
   addComment(text: string): Promise<void>;
+  getSelectedData?(): Promise<ExcelRangeData>;
+  getUsedRangeData?(): Promise<ExcelRangeData | null>;
+  getCurrentSlide?(): Promise<SlideOutline>;
+  getPresentationOutline?(): Promise<SlideOutline[]>;
+  createSlides?(text: string): Promise<void>;
 
   /** Optional: notify when the user's selection changes. Returns an unsubscribe fn. */
   onSelectionChanged?(listener: () => void): () => void;
+}
+
+export type CellValue = string | number | boolean;
+export interface ExcelRangeData {
+  address: string;
+  worksheet: string;
+  values: CellValue[][];
+  formulas: CellValue[][];
+  rowCount: number;
+  columnCount: number;
+  truncated?: boolean;
+}
+export interface SlideOutline {
+  id: string;
+  page: number;
+  title: string;
+  texts: string[];
 }
 
 export type ApplyMode = 'replace' | 'insertAfter' | 'comment';
