@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { DocumentAssistant } from '../core/assistant';
 import { ChatController, type ResolvedConnector } from '../core/chat';
 import { ConversationStore } from '../core/conversations';
+import { collectProviderSecrets } from '../core/exportConversation';
 import type { HostInfo } from '../office/detect';
 import { MockDocumentAdapter } from '../office/mock';
 import { MockExcelDocumentAdapter } from '../office/mockExcel';
@@ -158,7 +159,7 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
             hasConnector={!!active}
             onOpenConnectors={() => setView('connectors')}
             onOpenMapReduce={() => openView('mapreduce')}
-            secrets={settings.providers.map((p) => p.apiKey)}
+            secrets={collectProviderSecrets(settings.providers)}
           />
         ) : view === 'revisions' ? (
           <RevisionPanel adapter={adapter} />

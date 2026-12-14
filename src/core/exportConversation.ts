@@ -33,6 +33,20 @@ export function redactSecrets(text: string, secrets: readonly (string | undefine
   return out;
 }
 
+/** Header names whose values are credentials (shared by diagnostics redaction and Markdown export). */
+const SECRET_HEADER = /authorization|key|token|secret|cookie/i;
+
+/**
+ * Every configured credential for the given connectors: API keys plus credential-like
+ * `extraHeaders` values. Longest first so overlapping secrets redact fully.
+ */
+export function collectProviderSecrets(providers: readonly { apiKey?: string; extraHeaders?: Record<string, string> }[]): string[] {
+  return providers
+    .flatMap((p) => [p.apiKey ?? '', ...Object.entries(p.extraHeaders ?? {}).filter(([name]) => SECRET_HEADER.test(name)).map(([, value]) => value)])
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+}
+
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** Local `YYYY-MM-DD HH:mm` (stable, locale independent). */

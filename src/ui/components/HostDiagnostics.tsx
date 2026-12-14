@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { collectProviderSecrets } from '../../core/exportConversation';
 import type { HostInfo } from '../../office/detect';
 import type { DocumentCapabilities, HostKind, OfficeDocumentAdapter } from '../../office/types';
 import { isEnabled, type ProviderSettings } from '../../providers/configStore';
@@ -379,9 +380,7 @@ export function buildDiagnosticsSnapshot(input: {
   };
   // Keys need not have a vendor prefix; freeform errors and URL paths can echo
   // any configured credential. Redact known secrets before display or copy.
-  const secrets = input.settings.providers.flatMap((p) => [p.apiKey, ...Object.entries(p.extraHeaders ?? {})
-    .filter(([name]) => /authorization|key|token|secret|cookie/i.test(name)).map(([, value]) => value)])
-    .filter(Boolean).sort((a, b) => b.length - a.length);
+  const secrets = collectProviderSecrets(input.settings.providers);
   const sanitize = (value: unknown): unknown => {
     if (typeof value === 'string') return redactSensitiveText(secrets.reduce((s, secret) => s.split(secret).join('[REDACTED]'), value));
     if (Array.isArray(value)) return value.map(sanitize);
