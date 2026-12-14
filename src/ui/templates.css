@@ -1,0 +1,21 @@
+/* Prompt templates popover + Markdown export menu (kept narrow-friendly: 320–420px task panes). */
+.template-picker { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.template-picker .seg { display: flex; gap: 2px; }
+.template-picker .seg [aria-selected="true"] { background: color-mix(in srgb, var(--primary) 14%, transparent); }
+.template-picker ul { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.template-group + .template-group { margin-top: 4px; }
+.template-item { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; text-align: left; background: none; border: none; border-radius: 6px; padding: 4px 6px; color: inherit; font: inherit; cursor: pointer; }
+.template-item:hover, .template-item:focus-visible { background: color-mix(in srgb, var(--primary) 10%, transparent); }
+.template-item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.template-item > small { flex: none; }
+.template-row { display: flex; align-items: center; gap: 2px; }
+.template-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.template-form { display: flex; flex-direction: column; gap: 4px; }
+.template-form label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.template-form .row { align-items: flex-end; }
+.template-form .grow { flex: 1; min-width: 0; }
+.template-form .error-text { color: var(--danger); font-size: 12px; }
+.notice.warn { margin: 0; font-size: 12px; background: color-mix(in srgb, var(--danger) 8%, transparent); color: var(--danger); }
+.export-menu { position: relative; }
+.export-menu [role="menu"] { position: absolute; right: 0; top: calc(100% + 2px); z-index: 20; display: flex; flex-direction: column; min-width: 128px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); box-shadow: 0 4px 14px rgb(0 0 0 / 12%); }
+.export-menu [role="menuitem"] { text-align: left; white-space: nowrap; }

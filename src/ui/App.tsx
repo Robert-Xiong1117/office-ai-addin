@@ -153,7 +153,13 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
             onClose={() => setView('chat')}
           />
         ) : view === 'chat' ? (
-          <ChatPanel controller={controller} hasConnector={!!active} onOpenConnectors={() => setView('connectors')} onOpenMapReduce={() => openView('mapreduce')} />
+          <ChatPanel
+            controller={controller}
+            hasConnector={!!active}
+            onOpenConnectors={() => setView('connectors')}
+            onOpenMapReduce={() => openView('mapreduce')}
+            secrets={settings.providers.map((p) => p.apiKey)}
+          />
         ) : view === 'revisions' ? (
           <RevisionPanel adapter={adapter} />
         ) : null}

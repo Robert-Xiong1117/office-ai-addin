@@ -43,6 +43,8 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │   │   ├── diff.ts            #   零依赖文本 Diff（Myers，段落/词/字三级、中英文混排、复杂度上限）
 │   │   ├── chunking.ts        #   长文档结构感知分块、首尾窗口、Token 粗估与上下文预算
 │   │   ├── mapReduce.ts       #   长文档跨分段 Map-Reduce：并发/重试/取消/递归归约/进度回调、写入会话
+│   │   ├── promptTemplates.ts #   Prompt 模板库：内置办公模板 + 自定义模板 CRUD（容错 localStorage，配额/脏数据降级）
+│   │   ├── exportConversation.ts # 会话导出 Markdown（标题/时间/模型/多轮消息/附件元信息，API Key 脱敏）
 │   │   └── markdown.ts        #   零依赖安全 Markdown 解析（AST）+ 纯文本转换（写回文档用）
 │   └── ui/                    # Taskpane 侧边栏（适配 320–420px）
 │       ├── App.tsx            #   顶栏：连接器 + 模型快速切换、宿主标识、连接器入口；宿主诊断（ⓘ）入口；对话 / 长文汇总 / 修订审阅 标签
@@ -54,6 +56,8 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │       │   ├── MapReducePanel.tsx   # 长文汇总：模板/自定义提示词、预算与并发、分段进度、可折叠中间结果、取消、写回
 │       │   ├── RevisionPanel.tsx    # 修订审阅：新增/删除样式、作者与时间、单条接受/拒绝、全部接受/拒绝、刷新
 │       │   ├── ConversationList.tsx # 历史会话：切换、重命名、删除
+│       │   ├── TemplatePicker.tsx   # 输入区「模板」弹层：按宿主筛选选择模板、管理自定义模板
+│       │   ├── ExportMenu.tsx       # 聊天顶栏「导出」：下载 .md / 复制 Markdown
 │       │   ├── Markdown.tsx         # 用 React 元素渲染 AST（无 innerHTML），代码块一键复制
 │       │   ├── ConnectorPanel.tsx   # 连接器卡片列表 + 本地代理设置
 │       │   ├── ConnectorEditor.tsx  # 新增/编辑表单、拉取模型（可筛选）、测试连接
@@ -248,7 +252,8 @@ PROXY_HTTPS=1 npm run proxy   # 复用 ~/.office-addin-dev-certs，监听 https:
 | `npm run word:start` | **一键联调**：校验 HTTPS 证书（缺失快失败不降级）→ 校验清单 → `sideload:mac` → 并行启动 Vite HTTPS + `PROXY_HTTPS=1` 代理 → 就绪探测（支持 `--dry-run` / `--no-sideload` / `--http-only`） |
 | `npm run certs` | 安装 Office 加载项本地 HTTPS 开发证书（会弹系统授权，需手动运行） |
 | `npm run validate:manifest` | 用官方工具校验 `manifest.xml` |
-| `npm run sideload:mac` / `unsideload:mac` | 把清单写入 / 移出 Word for Mac 的 `wef` 目录（只动 `office-ai-addin.manifest.xml`） |
+| `npm run build:manifest -- --url <https://...>` | 生成生产清单（默认 `dist/manifest.prod.xml`，支持 `--out` / `--dry-run`），见「部署到生产」 |
+| `npm run sideload:mac` / `unsideload:mac` | 把清单写入 / 移出 Office for Mac 的 `wef` 目录（`--host word\|excel\|powerpoint\|all`，默认 `word`；只动 `office-ai-addin.manifest.xml`） |
 | `npm run sideload:word` / `sideload:stop` | 用 office-addin-debugging 自动侧载到 Word 桌面版 / 停止 |
 
 测试覆盖：SSE 增量解析与取消；三种协议的请求构造、流式解析、错误/取消处理；Registry 与连接器持久化（启用/复制/状态/代理地址）/校验；
@@ -313,22 +318,59 @@ npx --yes office-addin-debugging start manifest.xml desktop --app excel
 npx --yes office-addin-debugging start manifest.xml desktop --app powerpoint
 ```
 
-macOS：先安装并启动一次目标 Office 应用，再显式指定其 `wef` 目录（此脚本默认仍为 Word，终端通用提示中的 Word 应替换为目标应用）：
+macOS：先安装并启动一次目标 Office 应用，再用 `--host` 选择宿主（默认 `word`，与旧用法完全兼容）：
 
 ```bash
-npm run sideload:mac -- --wef-dir "$HOME/Library/Containers/com.microsoft.Excel/Data/Documents/wef"
-npm run sideload:mac -- --wef-dir "$HOME/Library/Containers/com.microsoft.Powerpoint/Data/Documents/wef"
+npm run sideload:mac -- --host excel        # ~/Library/Containers/com.microsoft.Excel/Data/Documents/wef
+npm run sideload:mac -- --host powerpoint   # ~/Library/Containers/com.microsoft.Powerpoint/Data/Documents/wef
+npm run sideload:mac -- --host all          # Word + Excel + PowerPoint；未安装/未启动过的应用自动跳过
+npm run unsideload:mac -- --host all        # 逐个宿主校验 <Id> 归属后移除，属于其他加载项的同名文件不删
 ```
 
-重启目标应用，打开工作簿/演示文稿，从「开始 → AI 助手」或「插入 → 我的加载项」进入；卸载时对相同路径运行 `npm run unsideload:mac -- --wef-dir <目录>`。网页版在 Excel/PowerPoint 中打开文件，通过「加载项 → 我的加载项 → 上传我的加载项」选择 XML；租户策略需允许开发侧载。参考 [微软 Mac 侧载说明](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac) 与 [官方调试 CLI](https://github.com/OfficeDev/Office-Addin-Scripts/blob/master/packages/office-addin-debugging/README.md)。
+| `--host` | macOS 沙箱 `wef` 目录 |
+| --- | --- |
+| `word`（默认） | `~/Library/Containers/com.microsoft.Word/Data/Documents/wef` |
+| `excel` | `~/Library/Containers/com.microsoft.Excel/Data/Documents/wef` |
+| `powerpoint`（别名 `ppt`） | `~/Library/Containers/com.microsoft.Powerpoint/Data/Documents/wef` |
+
+`--wef-dir` / `OFFICE_ADDIN_WEF_DIR` 仍可用，但只能配合单个宿主（`--host all` 时会拒绝执行，避免把多个宿主写进同一目录）。
+重启目标应用，打开工作簿/演示文稿，从「开始 → AI 助手」或「插入 → 我的加载项」进入。网页版在 Excel/PowerPoint 中打开文件，通过「加载项 → 我的加载项 → 上传我的加载项」选择 XML；租户策略需允许开发侧载。参考 [微软 Mac 侧载说明](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac) 与 [官方调试 CLI](https://github.com/OfficeDev/Office-Addin-Scripts/blob/master/packages/office-addin-debugging/README.md)。
 
 建议验收：Excel 选 A1:B3 → 读取选区 → 清洗表格 → 写入选区 → 在空白下方生成公式 → 给首单元格批注；PowerPoint 选中文字 → 提炼要点 → 追加文本框 → 扩充大纲 → 新建页。生成内容先在聊天中检查，宿主 API/布局差异仍需在目标桌面版本验证。
 
 ### 部署到生产
 
 1. `npm run build`，将 `dist/` 部署到任意 HTTPS 静态托管。
-2. 将 `manifest.xml` 中所有 `https://localhost:3000` 替换为生产地址，并生成新的 `<Id>`（GUID）。
+2. 生成生产清单（源 `manifest.xml` 不会被修改）：
+
+   ```bash
+   npm run build:manifest -- --url https://addin.example.com --dry-run   # 预览替换摘要
+   npm run build:manifest -- --url https://addin.example.com             # 写入 dist/manifest.prod.xml
+   npm run build:manifest -- --url https://cdn.example.com/office --out release/manifest.xml
+   npx --yes office-addin-manifest validate dist/manifest.prod.xml
+   ```
+
+   - `--url` 严格校验：必须是 `https://`、完整域名（拒绝 localhost/回环地址）、不含查询参数 `?`、片段 `#`、用户名/密码凭证及需要 XML 转义的字符；可带路径前缀。
+   - 只精确替换属性值与 `<AppDomain>` 中的 `https://localhost:3000`（`https://localhost:30001` 等相似地址不会误替换），`<AppDomains>` 同步为生产源（路径前缀不进入 AppDomain）。
+   - 写入前自检：XML 闭合/单根、`<Id>`/`<Version>`、全部 HTTPS 且同源、无残留开发地址；任何一项失败都不写文件并以非零码退出。
+   - 生产发布前建议为生产清单另行生成新的 `<Id>`（GUID），与开发侧载区分。
 3. 通过 Microsoft 365 管理中心集中部署，或提交到 AppSource。
+
+## 持续集成（GitHub Actions）
+
+`.github/workflows/ci.yml` 在 `push` 到 `main` 与所有 `pull_request` 时运行（Ubuntu，Node 22.18 LTS，`npm ci` 并缓存 npm）：
+
+1. `npm run typecheck` → 2. `npm test` → 3. `npm run build` → 4. `npm run validate:manifest`
+→ 5. `npm run build:manifest -- --url https://addin.example.com --dry-run` → 6. `npm run doctor`（Linux 无 Word/证书，只校验无硬失败退出）→ 7. `git diff --check`。
+
+## Prompt 模板库与会话导出
+
+- **模板**：聊天输入区附件行的「模板」按钮打开轻量弹层（适配 320–420px 窄屏），按当前宿主筛选，点击即填充输入框（不自动发送，可继续编辑）。
+  内置「学术/商务润色」「会议纪要结构化」「英汉对照翻译」「公式解释与排错」「PPT 逐页讲稿」；「管理自定义」可新增/编辑/删除模板（名称、分类、适用宿主、可选系统/角色模板、指令模板）。
+  自定义模板保存在 `localStorage`（`office-ai-addin.promptTemplates.v1`）：损坏/字段不合法的条目逐条丢弃，存储配额不足或被禁用时仍在本次会话内存中生效并给出提示。内置模板只读。
+- **导出 Markdown**：聊天顶栏「导出」→「下载 .md 文件」或「复制 Markdown」（Office WebView 禁止下载时改用复制）。
+  内容包括标题、创建/更新/导出时间、宿主、模型标识（连接器 · 模型）、每轮用户与 AI 消息、出错/停止状态与 token 用量、附件**元信息**（类型、字数、分段、截断）。
+  附件原文不导出；已配置连接器的 API Key 按原文精确脱敏，另对 `sk-…`/`AIza…`/`Bearer …`/`api_key=…` 等常见密钥格式统一替换为 `«已脱敏»`。
 
 ## 安全说明
 
