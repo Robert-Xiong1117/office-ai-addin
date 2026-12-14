@@ -16,6 +16,7 @@
     "test:watch": "vitest",
     "certs": "npx --yes office-addin-dev-certs install",
     "validate:manifest": "npx --yes office-addin-manifest validate manifest.xml",
+    "build:manifest": "node scripts/build-manifest.ts",
     "sideload:word": "npx --yes office-addin-debugging start manifest.xml desktop --app word",
     "sideload:stop": "npx --yes office-addin-debugging stop manifest.xml",
     "doctor": "node scripts/doctor.ts",

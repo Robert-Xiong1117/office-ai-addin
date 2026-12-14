@@ -1,14 +1,15 @@
 /**
- * Sideload manifest.xml into Word for Mac (or remove it again) by copying it into Word's `wef`
- * folder, as Microsoft documents for Office on Mac. Safe by construction:
+ * Sideload manifest.xml into Word / Excel / PowerPoint for Mac (or remove it again) by copying it
+ * into the app's sandboxed `wef` folder, as Microsoft documents for Office on Mac. Safe by construction:
  *
  *  - writes exactly one file with its own name (office-ai-addin.manifest.xml);
  *  - never overwrites a file in that folder unless it is our own add-in (same <Id>);
  *  - unsideload only deletes that one file, and only if it still holds our <Id>;
- *  - never launches, focuses or quits Word.
+ *  - never launches, focuses or quits Word / Excel / PowerPoint.
  *
- * Usage:  npm run sideload:mac   [-- --wef-dir <dir>] [--manifest <file>] [--dry-run]
- *         npm run unsideload:mac [-- --wef-dir <dir>]
+ * Usage:  npm run sideload:mac   [-- --host word|excel|powerpoint|all] [--wef-dir <dir>] [--manifest <file>] [--dry-run]
+ *         npm run unsideload:mac [-- --host word|excel|powerpoint|all] [--wef-dir <dir>]
+ * `--host` defaults to `word` (backwards compatible); `--wef-dir` / the env override only apply to a single host.
  * Env:    OFFICE_ADDIN_WEF_DIR overrides the target folder (used by tests).
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -21,12 +22,42 @@ export const SIDELOAD_FILE_NAME = 'office-ai-addin.manifest.xml';
 export const WEF_DIR_ENV = 'OFFICE_ADDIN_WEF_DIR';
 export const WORD_CONTAINER = join('Library', 'Containers', 'com.microsoft.Word');
 
-export function defaultWefDir(home: string = homedir()): string {
-  return join(home, WORD_CONTAINER, 'Data', 'Documents', 'wef');
+/** Office for Mac apps that support sideloading through a `wef` folder. */
+export type MacHost = 'word' | 'excel' | 'powerpoint';
+export const MAC_HOSTS: readonly MacHost[] = ['word', 'excel', 'powerpoint'];
+
+/** Sandbox bundle id (container folder name) per host. Note Microsoft's own casing: "Powerpoint". */
+export const MAC_HOST_BUNDLES: Record<MacHost, string> = {
+  word: 'com.microsoft.Word',
+  excel: 'com.microsoft.Excel',
+  powerpoint: 'com.microsoft.Powerpoint',
+};
+
+export const MAC_HOST_APP_NAMES: Record<MacHost, string> = {
+  word: 'Microsoft Word',
+  excel: 'Microsoft Excel',
+  powerpoint: 'Microsoft PowerPoint',
+};
+
+export function defaultWefDir(home: string = homedir(), host: MacHost = 'word'): string {
+  return join(home, 'Library', 'Containers', MAC_HOST_BUNDLES[host], 'Data', 'Documents', 'wef');
 }
 
-export function resolveWefDir(opts: { wefDir?: string; env?: Record<string, string | undefined>; home?: string } = {}): string {
-  return resolve(opts.wefDir || opts.env?.[WEF_DIR_ENV] || defaultWefDir(opts.home));
+export function resolveWefDir(opts: { wefDir?: string; env?: Record<string, string | undefined>; home?: string; host?: MacHost } = {}): string {
+  return resolve(opts.wefDir || opts.env?.[WEF_DIR_ENV] || defaultWefDir(opts.home, opts.host));
+}
+
+/**
+ * Parse a `--host` value: `word|excel|powerpoint|all` (case-insensitive, `ppt` accepted).
+ * Missing → `['word']` (backwards compatible). Unknown → an error message.
+ */
+export function parseHosts(value: string | undefined): { hosts: MacHost[] } | { error: string } {
+  if (value === undefined || value === '') return { hosts: ['word'] };
+  const v = value.trim().toLowerCase();
+  if (v === 'all') return { hosts: [...MAC_HOSTS] };
+  if (v === 'ppt') return { hosts: ['powerpoint'] };
+  if ((MAC_HOSTS as readonly string[]).includes(v)) return { hosts: [v as MacHost] };
+  return { error: `--host 取值无效：${value}（可选 word | excel | powerpoint | all）` };
 }
 
 export interface WefManifest {
@@ -82,10 +113,21 @@ export interface SideloadOptions {
   allowMissingContainer?: boolean;
 }
 
-/** The Word sandbox folder that must already exist for the default wef location (Word launched once). */
-function wordContainerOf(wefDir: string): string | undefined {
-  const i = wefDir.indexOf(join('Containers', 'com.microsoft.Word'));
-  return i >= 0 ? join(wefDir.slice(0, i), 'Containers', 'com.microsoft.Word', 'Data', 'Documents') : undefined;
+/**
+ * The Office sandbox folder that must already exist for a default wef location (app launched once),
+ * and which app it belongs to. Undefined for custom folders outside any Office container.
+ */
+export function containerOf(wefDir: string): { host: MacHost; documents: string } | undefined {
+  for (const host of MAC_HOSTS) {
+    const marker = join('Containers', MAC_HOST_BUNDLES[host]);
+    const i = wefDir.indexOf(marker);
+    // Match the whole folder name (com.microsoft.Word must not match com.microsoft.WordFoo).
+    const next = wefDir.charAt(i + marker.length);
+    if (i >= 0 && (next === '' || next === '/' || next === '\\')) {
+      return { host, documents: join(wefDir.slice(0, i), 'Containers', MAC_HOST_BUNDLES[host], 'Data', 'Documents') };
+    }
+  }
+  return undefined;
 }
 
 export function sideload(opts: SideloadOptions): SideloadResult {
@@ -95,9 +137,10 @@ export function sideload(opts: SideloadOptions): SideloadResult {
   const id = parseManifest(xml).id;
   if (!/<OfficeApp\b/.test(xml) || !id) return { ok: false, action: 'refused', target, message: `${opts.manifestPath} 不是有效的 Office 加载项清单（缺少 <OfficeApp>/<Id>）` };
 
-  const container = wordContainerOf(opts.wefDir);
-  if (container && !existsSync(container) && !opts.allowMissingContainer) {
-    return { ok: false, action: 'refused', target, message: `未找到 Word 沙盒目录 ${container}：请先安装并至少启动一次 Microsoft Word。` };
+  const container = containerOf(opts.wefDir);
+  if (container && !existsSync(container.documents) && !opts.allowMissingContainer) {
+    const app = MAC_HOST_APP_NAMES[container.host];
+    return { ok: false, action: 'refused', target, message: `未找到 ${app.replace('Microsoft ', '')} 沙盒目录 ${container.documents}：请先安装并至少启动一次 ${app}。` };
   }
   if (existsSync(opts.wefDir) && !statSync(opts.wefDir).isDirectory()) {
     return { ok: false, action: 'refused', target, message: `${opts.wefDir} 存在但不是目录` };
@@ -138,10 +181,12 @@ export function unsideload(opts: { wefDir: string; manifestPath?: string; dryRun
 }
 
 export function parseArgs(argv: string[]) {
-  const out: { wefDir?: string; manifest?: string; dryRun: boolean; remove: boolean; help: boolean } = { dryRun: false, remove: false, help: false };
+  const out: { wefDir?: string; manifest?: string; host?: string; dryRun: boolean; remove: boolean; help: boolean } = { dryRun: false, remove: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--wef-dir') out.wefDir = argv[++i];
+    if (a === '--host') out.host = argv[++i] ?? '';
+    else if (a.startsWith('--host=')) out.host = a.slice('--host='.length);
+    else if (a === '--wef-dir') out.wefDir = argv[++i];
     else if (a.startsWith('--wef-dir=')) out.wefDir = a.slice('--wef-dir='.length);
     else if (a === '--manifest') out.manifest = argv[++i];
     else if (a.startsWith('--manifest=')) out.manifest = a.slice('--manifest='.length);
@@ -152,27 +197,84 @@ export function parseArgs(argv: string[]) {
   return out;
 }
 
+export interface HostRun {
+  host: MacHost;
+  wefDir: string;
+  result: SideloadResult;
+  /** `--host all`: the app is not installed / never launched, so it was skipped (not a failure). */
+  skipped?: boolean;
+}
+
+/**
+ * Run sideload / unsideload for one or more hosts. With several hosts, apps whose sandbox
+ * container is missing are skipped instead of failing; `ok` is false when any host failed
+ * or when nothing at all could be installed.
+ */
+export function runHosts(opts: {
+  hosts: MacHost[];
+  manifestPath: string;
+  remove?: boolean;
+  dryRun?: boolean;
+  wefDir?: string;
+  env?: Record<string, string | undefined>;
+  home?: string;
+}): { ok: boolean; runs: HostRun[]; error?: string } {
+  const override = opts.wefDir || opts.env?.[WEF_DIR_ENV];
+  if (override && opts.hosts.length > 1) {
+    return { ok: false, runs: [], error: '--wef-dir / OFFICE_ADDIN_WEF_DIR 只能用于单个宿主，请改用 --host word|excel|powerpoint。' };
+  }
+  const multi = opts.hosts.length > 1;
+  const runs: HostRun[] = opts.hosts.map((host) => {
+    const wefDir = resolveWefDir({ wefDir: opts.wefDir, env: opts.env, home: opts.home, host });
+    if (opts.remove) return { host, wefDir, result: unsideload({ wefDir, manifestPath: opts.manifestPath, dryRun: opts.dryRun }) };
+    const container = containerOf(wefDir);
+    if (multi && container && !existsSync(container.documents)) {
+      return {
+        host,
+        wefDir,
+        skipped: true,
+        result: { ok: true, action: 'absent', target: join(wefDir, SIDELOAD_FILE_NAME), message: `跳过 ${MAC_HOST_APP_NAMES[host]}：未安装或尚未启动过（${container.documents} 不存在）` },
+      };
+    }
+    return { host, wefDir, result: sideload({ manifestPath: opts.manifestPath, wefDir, dryRun: opts.dryRun, allowMissingContainer: !!override }) };
+  });
+  const failed = runs.some((r) => !r.result.ok);
+  const nothing = !opts.remove && runs.length > 0 && runs.every((r) => r.skipped);
+  return { ok: !failed && !nothing, runs, error: nothing ? '未找到任何已安装并启动过的 Office 应用（Word / Excel / PowerPoint）。' : undefined };
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('用法: node scripts/sideload-mac.ts [--remove] [--wef-dir <dir>] [--manifest <file>] [--dry-run]');
+    console.log('用法: node scripts/sideload-mac.ts [--remove] [--host word|excel|powerpoint|all] [--wef-dir <dir>] [--manifest <file>] [--dry-run]');
+    return;
+  }
+  const parsed = parseHosts(args.host);
+  if ('error' in parsed) {
+    console.error(parsed.error);
+    process.exitCode = 1;
     return;
   }
   const manifestPath = resolve(args.manifest ?? 'manifest.xml');
-  const wefDir = resolveWefDir({ wefDir: args.wefDir, env: process.env });
   if (process.platform !== 'darwin' && !args.wefDir && !process.env[WEF_DIR_ENV]) {
     console.error('sideload:mac 仅适用于 macOS（或通过 --wef-dir 指定目标目录）。');
     process.exitCode = 1;
     return;
   }
-  const r = args.remove ? unsideload({ wefDir, manifestPath, dryRun: args.dryRun }) : sideload({ manifestPath, wefDir, dryRun: args.dryRun, allowMissingContainer: !!(args.wefDir || process.env[WEF_DIR_ENV]) });
-  console.log(`${r.ok ? '✓' : '✗'} ${r.message}`);
-  if (r.duplicates?.length) console.log(`! wef 中还有同 <Id> 的清单：${r.duplicates.join(', ')}（可能来自 office-addin-debugging），Word 可能显示两个条目。`);
-  if (r.ok && !args.remove && r.action !== 'dry-run') {
-    console.log('下一步：npm run dev（HTTPS）→ 重启 Word → 开始 › 加载项（或 插入 › 我的加载项）› 选择「AI 文档助手」。');
+  const { ok, runs, error } = runHosts({ hosts: parsed.hosts, manifestPath, remove: args.remove, dryRun: args.dryRun, wefDir: args.wefDir, env: process.env });
+  if (error) console.error(`✗ ${error}`);
+  const multi = runs.length > 1;
+  for (const { host, result: r, skipped } of runs) {
+    const prefix = multi ? `[${host}] ` : '';
+    console.log(`${skipped ? '·' : r.ok ? '✓' : '✗'} ${prefix}${r.message}`);
+    if (r.duplicates?.length) console.log(`! ${prefix}wef 中还有同 <Id> 的清单：${r.duplicates.join(', ')}（可能来自 office-addin-debugging），${MAC_HOST_APP_NAMES[host]} 可能显示两个条目。`);
   }
-  if (r.ok && args.remove && r.action === 'removed') console.log('重启 Word 后加载项条目消失。');
-  if (!r.ok) process.exitCode = 1;
+  const apps = runs.filter((r) => !r.skipped).map((r) => MAC_HOST_APP_NAMES[r.host].replace('Microsoft ', '')).join(' / ') || 'Word';
+  if (ok && !args.remove && runs.some((r) => !r.skipped && r.result.action !== 'dry-run')) {
+    console.log(`下一步：npm run dev（HTTPS）→ 重启 ${apps} → 开始 › 加载项（或 插入 › 我的加载项）› 选择「AI 文档助手」。`);
+  }
+  if (ok && args.remove && runs.some((r) => r.result.action === 'removed')) console.log(`重启 ${apps} 后加载项条目消失。`);
+  if (!ok) process.exitCode = 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { attachmentFromRange, textForApply, type ChatController, type LongContent } from '../../core/chat';
 import type { RangeChoice } from '../../core/chunking';
 import type { ChatTurn, ContextAttachment } from '../../core/conversations';
+import { getPromptTemplateStore, type PromptTemplateStore } from '../../core/promptTemplates';
 import type { ApplyMode } from '../../office/types';
 import { useConversations } from '../hooks';
 import { useContextBudgetPref, useTrackChangesPref } from '../preferences';
 import { ConversationList } from './ConversationList';
+import { ExportMenu } from './ExportMenu';
 import { LongContentPicker } from './LongContentPicker';
 import { applyLabel, attachmentLabel, MessageItem, type ApplyFeedback, type PreviewState } from './MessageItem';
+import { TemplatePicker } from './TemplatePicker';
 
 const LANGUAGES = ['英文', '中文', '日文', '韩文', '法文', '德文', '西班牙文'];
 /** Distance from the bottom (px) within which streaming output keeps the view pinned. */
@@ -19,9 +22,13 @@ interface Props {
   onOpenConnectors: () => void;
   /** Open the Map-Reduce panel (offered when a long document is attached). */
   onOpenMapReduce?: () => void;
+  /** Prompt template library (defaults to the shared localStorage-backed store). */
+  templateStore?: PromptTemplateStore;
+  /** Configured API keys: redacted verbatim from Markdown exports. */
+  secrets?: readonly (string | undefined)[];
 }
 
-export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMapReduce }: Props) {
+export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMapReduce, templateStore, secrets }: Props) {
   const { store, assistant } = controller;
   const doc = assistant.document;
   const state = useConversations(store);
@@ -39,6 +46,10 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMa
   const [feedback, setFeedback] = useState<Record<string, ApplyFeedback>>({});
   const [previews, setPreviews] = useState<Record<string, PreviewState>>({});
   const [longPick, setLongPick] = useState<LongContent | null>(null);
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [exportNotice, setExportNotice] = useState<{ text: string; ok: boolean } | null>(null);
+  const templates = useMemo(() => templateStore ?? getPromptTemplateStore(), [templateStore]);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [trackPref, setTrackPref] = useTrackChangesPref();
   const [budget, setBudget] = useContextBudgetPref();
   const trackSupported = doc.capabilities.trackChanges;
@@ -216,6 +227,7 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMa
         >
           ＋ 新建
         </button>
+        <ExportMenu conversation={active} secrets={secrets} host={doc.host} onResult={(text, ok) => setExportNotice({ text, ok })} />
         {confirmClear ? (
           <button
             type="button"
@@ -235,6 +247,12 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMa
           </button>
         )}
       </div>
+
+      {exportNotice && (
+        <div className={`notice ${exportNotice.ok ? 'info' : 'error'}`} role="status" onClick={() => setExportNotice(null)}>
+          {exportNotice.text}
+        </div>
+      )}
 
       {showHistory && (
         <ConversationList store={store} conversations={store.list()} activeId={state.activeId} busy={busy} onClose={() => setShowHistory(false)} />
@@ -295,6 +313,16 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMa
         </div>
 
         <div className="attach-row">
+          <button
+            type="button"
+            className="btn ghost sm"
+            aria-label="Prompt 模板"
+            aria-expanded={showTemplates}
+            title="选择或管理 Prompt 模板"
+            onClick={() => setShowTemplates(!showTemplates)}
+          >
+            模板
+          </button>
           <button type="button" className="btn ghost sm" onClick={() => attach('selection')} title="把当前选区作为上下文附件">
             + 选区{selectionChars ? `（${selectionChars} 字）` : ''}
           </button>
@@ -315,6 +343,18 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMa
             );
           })}
         </div>
+
+        {showTemplates && (
+          <TemplatePicker
+            store={templates}
+            host={doc.host}
+            onPick={(text) => {
+              setInput(text);
+              inputRef.current?.focus();
+            }}
+            onClose={() => setShowTemplates(false)}
+          />
+        )}
 
         {longPick && (
           <LongContentPicker long={longPick} budget={budget} onBudgetChange={setBudget} onPick={pickRange} onCancel={() => setLongPick(null)}
@@ -354,6 +394,7 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMa
 
         <div className="input-row">
           <textarea
+            ref={inputRef}
             aria-label="消息输入"
             rows={2}
             placeholder="输入消息，Enter 发送，Shift+Enter 换行"

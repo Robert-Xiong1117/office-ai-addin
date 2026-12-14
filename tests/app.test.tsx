@@ -103,7 +103,8 @@ describe('chat window', () => {
     });
     fireEvent.click(within(msg).getByRole('button', { name: '添加批注' }));
     await waitFor(() => expect(adapter.getState().comments).toHaveLength(1));
-    expect(within(msg).getByRole('status').textContent).toContain('已添加批注');
+    // The comment lands before apply() resolves: wait for the inline feedback instead of racing it.
+    await waitFor(() => expect(within(msg).getByRole('status').textContent).toContain('已添加批注'));
   });
 
   it('shows inline apply failures and errors for actions needing a selection', async () => {
