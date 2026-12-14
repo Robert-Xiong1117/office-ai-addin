@@ -137,16 +137,20 @@ function isoDate(d: Date | string | undefined): string | undefined {
 
 /**
  * Word tracked changes carry no id; we derive one from the position in the collection plus a
- * fingerprint of type/author/text, so a stale id (document changed meanwhile) is detected
- * instead of accepting the wrong revision.
+ * fingerprint of type/author/text and the full collection (including dates). Any
+ * collection change invalidates old ids, including identical adjacent changes.
  */
-function wordRevisionId(index: number, tc: WordTrackedChangeLike): string {
-  return `w${index}-${fingerprint(`${tc.type}\u0000${tc.author}\u0000${tc.text}`)}`;
+function collectionFingerprint(items: WordTrackedChangeLike[]): string {
+  return fingerprint(JSON.stringify(items.map((tc) => [tc.type, tc.author, tc.text, isoDate(tc.date)])));
 }
 
-function toRevision(index: number, tc: WordTrackedChangeLike): DocumentRevision {
+function wordRevisionId(index: number, tc: WordTrackedChangeLike, snapshot: string): string {
+  return `w${index}-${snapshot}-${fingerprint(`${tc.type}\u0000${tc.author}\u0000${tc.text}`)}`;
+}
+
+function toRevision(index: number, tc: WordTrackedChangeLike, snapshot: string): DocumentRevision {
   const text = (tc.text ?? '').replace(/\r\n?/g, '\n');
-  return { id: wordRevisionId(index, tc), type: wordType(tc.type), text, author: tc.author || '未知作者', date: isoDate(tc.date), snippet: revisionSnippet(text) };
+  return { id: wordRevisionId(index, tc, snapshot), type: wordType(tc.type), text, author: tc.author || '未知作者', date: isoDate(tc.date), snippet: revisionSnippet(text) };
 }
 
 async function loadTrackedChanges(ctx: WordContextLike): Promise<WordTrackedChangeCollectionLike> {
@@ -157,13 +161,18 @@ async function loadTrackedChanges(ctx: WordContextLike): Promise<WordTrackedChan
 }
 
 export function wordListRevisions(run: WordRevisionRunner): Promise<DocumentRevision[]> {
-  return run(async (ctx) => (await loadTrackedChanges(ctx)).items.map((tc, i) => toRevision(i, tc)));
+  return run(async (ctx) => {
+    const { items } = await loadTrackedChanges(ctx);
+    const snapshot = collectionFingerprint(items);
+    return items.map((tc, i) => toRevision(i, tc, snapshot));
+  });
 }
 
 export function wordResolveRevision(run: WordRevisionRunner, id: string, accept: boolean): Promise<void> {
   return run(async (ctx) => {
     const changes = await loadTrackedChanges(ctx);
-    const index = changes.items.findIndex((tc, i) => wordRevisionId(i, tc) === id);
+    const snapshot = collectionFingerprint(changes.items);
+    const index = changes.items.findIndex((tc, i) => wordRevisionId(i, tc, snapshot) === id);
     if (index < 0) throw new RevisionNotFoundError(id);
     const tc = changes.items[index];
     if (accept) tc.accept();

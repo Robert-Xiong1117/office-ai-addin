@@ -110,10 +110,23 @@ export class MockDocumentAdapter implements OfficeDocumentAdapter {
   }
 
   setText(text: string): void {
+    const previous = this.state.text;
+    let start = 0;
+    while (start < previous.length && start < text.length && previous[start] === text[start]) start++;
+    let suffix = 0;
+    while (suffix < previous.length - start && suffix < text.length - start && previous[previous.length - 1 - suffix] === text[text.length - 1 - suffix]) suffix++;
+    const removed = previous.length - start - suffix;
+    const added = text.length - start - suffix;
+    // Direct textarea edits are untracked. Keep disjoint annotations anchored;
+    // invalidate touched records rather than later deleting unrelated new text.
+    const untouched = this.state.revisions.filter((r) => removed === 0
+      ? !(r.start < start && start < r.end)
+      : !(r.start < start + removed && r.end > start) && !(r.start === r.end && r.start >= start && r.start < start + removed));
     const len = text.length;
     this.state = {
       ...this.state,
       text,
+      revisions: shiftRevisions(untouched, start, removed, added),
       selectionStart: Math.min(this.state.selectionStart, len),
       selectionEnd: Math.min(this.state.selectionEnd, len),
     };

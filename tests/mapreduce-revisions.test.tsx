@@ -426,7 +426,8 @@ describe('WordDocumentAdapter revision management (fake Word.run)', () => {
     await a.rejectRevision(del.id);
     expect(fake.state.rejected).toEqual(['old words']);
     // the list changed: the old id of the formatting change (index 2) is now stale
-    await a.acceptRevision(ins.id);
+    await expect(a.acceptRevision(ins.id)).rejects.toBeInstanceOf(RevisionNotFoundError);
+    await a.acceptRevision((await a.listRevisions())[0].id);
     expect(fake.state.accepted).toEqual(['new words\r']);
     const stale = 'w2-zzz';
     await expect(a.acceptRevision(stale)).rejects.toBeInstanceOf(RevisionNotFoundError);
@@ -441,6 +442,15 @@ describe('WordDocumentAdapter revision management (fake Word.run)', () => {
     expect(await adapter(f2).rejectAllRevisions()).toBe(2);
     expect(f2.state.rejected).toEqual(['new words\r', 'old words']);
     expect(await adapter(fakeWordRevisions([])).acceptAllRevisions()).toBe(0);
+  });
+
+  it('does not resolve a second identical revision when the first id is reused', async () => {
+    const fake = fakeWordRevisions([TCS[0], { ...TCS[0] }]);
+    const a = adapter(fake);
+    const [first] = await a.listRevisions();
+    await a.acceptRevision(first.id);
+    await expect(a.rejectRevision(first.id)).rejects.toBeInstanceOf(RevisionNotFoundError);
+    expect(fake.state.changes).toHaveLength(1);
   });
 
   it('degrades with a structured error on hosts without WordApi 1.6', async () => {

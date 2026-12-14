@@ -113,6 +113,7 @@ export function sanitizeUrlForDiagnostics(rawUrl: string): string {
 /** Defensive redaction for any freeform string that enters copied diagnostics. */
 export function redactSensitiveText(text: string): string {
   return text
+    .replace(/\b((?:authorization|proxy-authorization|x-api-key|api-key|cookie|set-cookie)\s*[:=]\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/\b(sk-[A-Za-z0-9_-]{6,}|sk-ant-[A-Za-z0-9_-]{6,}|AIza[0-9A-Za-z_-]{10,})\b/g, '[REDACTED]')
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi, '$1[REDACTED]')
     .replace(/([?&](?:api_?key|key|token|secret)=)[^&\s]+/gi, '$1[REDACTED]');
@@ -332,7 +333,7 @@ export function buildDiagnosticsSnapshot(input: {
   const loc = input.pageLocation ?? (typeof window !== 'undefined' ? { protocol: window.location.protocol, origin: window.location.origin } : { protocol: 'unknown:', origin: 'unknown' });
   const officeObj = input.officeGlobal ?? (globalThis as { Office?: unknown }).Office;
   const officeJsStatus: HostDiagnosticsSnapshot['officeJsStatus'] =
-    input.hostInfo.host !== 'mock'
+    input.adapter.isLive && input.hostInfo.host !== 'mock'
       ? 'ready'
       : officeObj && typeof (officeObj as { onReady?: unknown }).onReady === 'function'
         ? 'loaded-outside-office'
@@ -349,7 +350,7 @@ export function buildDiagnosticsSnapshot(input: {
   const safeProxy = sanitizeUrlForDiagnostics(rawProxy);
   const enabledConnectors = input.settings.providers.filter(isEnabled);
 
-  return {
+  const snapshot: HostDiagnosticsSnapshot = {
     timestamp: (input.now ?? new Date()).toISOString(),
     host: input.hostInfo.host,
     hostLabel: HOST_LABELS[input.hostInfo.host],
@@ -376,6 +377,18 @@ export function buildDiagnosticsSnapshot(input: {
     },
     proxyCheck: input.proxyCheck,
   };
+  // Keys need not have a vendor prefix; freeform errors and URL paths can echo
+  // any configured credential. Redact known secrets before display or copy.
+  const secrets = input.settings.providers.flatMap((p) => [p.apiKey, ...Object.entries(p.extraHeaders ?? {})
+    .filter(([name]) => /authorization|key|token|secret|cookie/i.test(name)).map(([, value]) => value)])
+    .filter(Boolean).sort((a, b) => b.length - a.length);
+  const sanitize = (value: unknown): unknown => {
+    if (typeof value === 'string') return redactSensitiveText(secrets.reduce((s, secret) => s.split(secret).join('[REDACTED]'), value));
+    if (Array.isArray(value)) return value.map(sanitize);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, sanitize(v)]));
+    return value;
+  };
+  return sanitize(snapshot) as HostDiagnosticsSnapshot;
 }
 
 const WORD_API_TEXT: Record<WordApiStatus, string> = {
