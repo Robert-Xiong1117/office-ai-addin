@@ -412,7 +412,7 @@ export async function waitForEndpoint(url: string, opts: WaitEndpointOptions = {
 
 /** Gracefully stop child processes (SIGTERM, then SIGKILL after graceMs) without leaving zombies. */
 export async function stopChildren(children: ChildProcess[], graceMs = 3000): Promise<void> {
-  const alive = children.filter((c) => c.exitCode === null && c.signalCode === null && !c.killed);
+  const alive = children.filter((c) => c.pid !== undefined && c.exitCode === null && c.signalCode === null);
   if (!alive.length) return;
 
   await Promise.all(
@@ -420,10 +420,13 @@ export async function stopChildren(children: ChildProcess[], graceMs = 3000): Pr
       (child) =>
         new Promise<void>((done) => {
           let settled = false;
+          let killTimer: ReturnType<typeof setTimeout> | undefined;
           const finish = () => {
             if (settled) return;
             settled = true;
             clearTimeout(killTimer);
+            child.off('exit', finish);
+            child.off('close', finish);
             done();
           };
           child.once('exit', finish);
@@ -434,7 +437,8 @@ export async function stopChildren(children: ChildProcess[], graceMs = 3000): Pr
             finish();
             return;
           }
-          const killTimer = setTimeout(() => {
+          if (settled) return;
+          killTimer = setTimeout(() => {
             if (!settled && child.exitCode === null && child.signalCode === null) {
               try {
                 child.kill('SIGKILL');
@@ -442,7 +446,8 @@ export async function stopChildren(children: ChildProcess[], graceMs = 3000): Pr
                 /* already exited */
               }
             }
-            finish();
+            // Wait for exit/close so callers do not report cleanup before the
+            // process has actually released its listening sockets.
           }, graceMs);
         }),
     ),
@@ -583,6 +588,7 @@ export async function runWordLaunch(
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   children.push(viteProc);
+  viteProc.once('error', (e) => { earlyExitReason = `Vite 启动失败：${e.message}`; });
   prefixStream(viteProc.stdout, '[vite]', log);
   prefixStream(viteProc.stderr, '[vite]', err);
   viteProc.once('exit', (code, sig) => {
@@ -607,6 +613,7 @@ export async function runWordLaunch(
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     children.push(proxyProc);
+    proxyProc.once('error', (e) => { earlyExitReason = `本地代理启动失败：${e.message}`; });
     prefixStream(proxyProc.stdout, '[proxy]', log);
     prefixStream(proxyProc.stderr, '[proxy]', err);
     proxyProc.once('exit', (code, sig) => {
@@ -658,7 +665,8 @@ export async function runWordLaunch(
   }
   const results = await Promise.all(probes);
   const failed = results.filter((r) => !r.ok);
-  if (failed.length) {
+  if (failed.length || earlyExitReason) {
+    if (earlyExitReason) err(`✗ ${earlyExitReason}`);
     for (const f of failed) err(`✗ ${f.name} 未就绪：${f.lastError ?? 'unknown error'}`);
     cleanupSignalListeners();
     await shutdown();

@@ -61,6 +61,7 @@ export function MapReducePanel({ document: doc, store, resolveConnector, onOpenC
   const [notice, setNotice] = useState<Feedback | null>(null);
   const [writeFeedback, setWriteFeedback] = useState<Feedback | null>(null);
   const ctrlRef = useRef<AbortController | null>(null);
+  const resultConversation = useRef<string | null>(null);
 
   // Abort a running job when the panel goes away.
   useEffect(() => () => ctrlRef.current?.abort(), []);
@@ -71,6 +72,7 @@ export function MapReducePanel({ document: doc, store, resolveConnector, onOpenC
     setWriteFeedback(null);
     setResult(null);
     setProgress(null);
+    resultConversation.current = null;
     let template;
     try {
       template = resolveTemplate(templateId, { mapPrompt: customMap, reducePrompt: customReduce });
@@ -88,6 +90,7 @@ export function MapReducePanel({ document: doc, store, resolveConnector, onOpenC
       return;
     }
     const ctrl = new AbortController();
+    const conversationId = store.getActive()?.id ?? null;
     ctrlRef.current = ctrl;
     setRunning(true);
     try {
@@ -107,13 +110,15 @@ export function MapReducePanel({ document: doc, store, resolveConnector, onOpenC
         },
       });
       setResult(res);
-      appendMapReduceToChat(store, res, {
+      const saved = appendMapReduceToChat(store, res, {
+        conversationId,
         connectorId: connector.config.id,
         connectorName: connector.config.name,
         model: connector.config.model,
         totalChars: text.length,
       });
-      setNotice({ kind: 'ok', text: res.failedSegments.length ? `已完成（${res.failedSegments.length} 段失败已跳过），结果已写入当前会话` : '已完成，结果已写入当前会话' });
+      resultConversation.current = saved.conversationId;
+      setNotice({ kind: 'ok', text: res.failedSegments.length ? `已完成（${res.failedSegments.length} 段失败已跳过），结果已写入原会话` : '已完成，结果已写入原会话' });
     } catch (e) {
       if (isAbortError(e) || ctrl.signal.aborted) setNotice({ kind: 'info', text: '已取消，未生成汇总结果' });
       else setNotice({ kind: 'error', text: (e as Error).message });
@@ -294,7 +299,11 @@ export function MapReducePanel({ document: doc, store, resolveConnector, onOpenC
               插入到文档
             </button>
             {onOpenChat && (
-              <button type="button" className="btn ghost sm" onClick={onOpenChat}>
+              <button type="button" className="btn ghost sm" onClick={() => {
+                const id = resultConversation.current;
+                if (id && store.get(id)) store.setActive(id);
+                onOpenChat();
+              }}>
                 在会话中查看
               </button>
             )}

@@ -26,24 +26,27 @@ export function RevisionPanel({ adapter }: RevisionPanelProps) {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const alive = useRef(true);
+  const refreshId = useRef(0);
 
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      refreshId.current++;
     };
   }, []);
 
   const refresh = useCallback(async () => {
+    const id = ++refreshId.current;
     if (!supportsRevisions(adapter)) return;
     setLoading(true);
     try {
       const list = await adapter.listRevisions();
-      if (alive.current) setRevisions(list);
+      if (alive.current && id === refreshId.current) setRevisions(list);
     } catch (e) {
-      if (alive.current) setFeedback({ kind: 'error', text: `读取修订失败：${(e as Error).message}` });
+      if (alive.current && id === refreshId.current) setFeedback({ kind: 'error', text: `读取修订失败：${(e as Error).message}` });
     } finally {
-      if (alive.current) setLoading(false);
+      if (alive.current && id === refreshId.current) setLoading(false);
     }
   }, [adapter]);
 

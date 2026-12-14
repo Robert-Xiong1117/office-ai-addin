@@ -111,7 +111,7 @@ export interface MapReduceResult {
   segments: SegmentState[];
   /** Reduce rounds run (0 when the document fits one segment). */
   reduceRounds: number;
-  /** Final reduce input had to be clipped because `maxReduceRounds` was reached. */
+  /** At least one intermediate or final reduce input was clipped to its budget. */
   clipped: boolean;
   failedSegments: number[];
   /** Model requests issued (including retries). */
@@ -243,10 +243,21 @@ export function groupForReduce(parts: string[], budget: number): string[][] {
 
 /** Shorten every part proportionally so their total fits `budget` (last-resort guard). */
 export function clipParts(parts: string[], budget: number): string[] {
-  const total = parts.reduce((n, p) => n + p.length, 0);
-  if (total <= budget) return parts;
-  const each = Math.max(80, Math.floor(budget / parts.length) - 20);
-  return parts.map((p) => (p.length > each ? `${Array.from(p).slice(0, each).join('')}\n…[已截断]` : p));
+  if (parts.join('\n\n').length <= budget) return parts;
+  // Include separators and truncation markers in the UTF-16 budget. In particular,
+  // a fixed minimum per part can exceed the entire budget with many map segments.
+  const count = Math.min(parts.length, Math.max(1, Math.floor((budget + 2) / 3)));
+  let remaining = Math.max(0, budget - (count - 1) * 2);
+  return parts.slice(0, count).map((p, i) => {
+    const size = Math.floor(remaining / (count - i));
+    const marker = size >= 7 ? '\n…[已截断]' : '';
+    let out = p;
+    if (p.length > size) {
+      out = p.slice(0, size - marker.length).replace(/[\uD800-\uDBFF]$/, '') + marker;
+    }
+    remaining -= out.length;
+    return out;
+  });
 }
 
 const totalLength = (parts: string[]) => parts.reduce((n, p) => n + p.length + 2, 0);
@@ -392,7 +403,9 @@ export async function runMapReduce(opts: MapReduceOptions): Promise<MapReduceRes
         groups,
         concurrency,
         async (g, gi) => {
-          merged[gi] = await call(buildReduceMessage(instruction, g, false));
+          const bounded = clipParts(g, reduceBudget);
+          if (bounded !== g) clipped = true;
+          merged[gi] = await call(buildReduceMessage(instruction, bounded, false));
           progress.reduceCompleted++;
           emit();
         },
@@ -425,7 +438,7 @@ export async function runMapReduce(opts: MapReduceOptions): Promise<MapReduceRes
 export function formatMapReduceAnswer(result: MapReduceResult): string {
   const notes: string[] = [];
   if (result.failedSegments.length) notes.push(`第 ${result.failedSegments.map((i) => i + 1).join('、')} 段处理失败，未纳入汇总。`);
-  if (result.clipped) notes.push('中间结果超出预算且已达归约轮次上限，部分内容被截断。');
+  if (result.clipped) notes.push('中间结果超出归约预算，部分内容被截断。');
   return notes.length ? `${result.output}\n\n> ${notes.join(' ')}` : result.output;
 }
 
@@ -436,9 +449,10 @@ export function formatMapReduceAnswer(result: MapReduceResult): string {
 export function appendMapReduceToChat(
   store: ConversationStore,
   result: MapReduceResult,
-  meta: { connectorId?: string; connectorName?: string; model?: string; totalChars?: number } = {},
+  meta: { connectorId?: string; connectorName?: string; model?: string; totalChars?: number; conversationId?: string | null } = {},
 ): { conversationId: string; turn: ChatTurn } {
-  const conv = store.ensureActive();
+  const conv = meta.conversationId === null ? store.create() : meta.conversationId ? store.get(meta.conversationId) : store.ensureActive();
+  if (!conv) throw new Error('原会话已删除，汇总结果保留在长文汇总面板中');
   const n = result.segments.length;
   const chars = meta.totalChars ? `，共 ${meta.totalChars.toLocaleString('en-US')} 字` : '';
   store.appendMessage(conv.id, {
