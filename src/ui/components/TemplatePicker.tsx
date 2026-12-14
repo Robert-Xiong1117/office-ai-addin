@@ -3,6 +3,7 @@ import '../templates.css';
 import {
   TEMPLATE_HOST_LABELS,
   TEMPLATE_HOSTS,
+  TEMPLATE_VARIABLES,
   templateToInput,
   type PromptTemplate,
   type PromptTemplateInput,
@@ -97,6 +98,7 @@ export function TemplatePicker({ store, host, onPick, onClose }: Props) {
 
       {mode === 'pick' ? (
         <div className="template-list">
+          <VariableHint />
           {!visible.length && <p className="muted empty">当前宿主没有可用模板</p>}
           {[...groups].map(([category, items]) => (
             <div key={category} className="template-group">
@@ -166,6 +168,7 @@ export function TemplatePicker({ store, host, onPick, onClose }: Props) {
             <textarea aria-label="指令模板" rows={3} {...field('instruction')} />
           </label>
           {errors.instruction && <small className="error-text">{errors.instruction}</small>}
+          <VariableHint />
           <div className="row end">
             <button type="button" className="btn ghost sm" onClick={() => { setDraft(null); setErrors({}); }}>
               取消
@@ -214,5 +217,17 @@ export function TemplatePicker({ store, host, onPick, onClose }: Props) {
         </div>
       )}
     </section>
+  );
+}
+
+/** One-line legend of the supported placeholders (full description on hover). */
+function VariableHint() {
+  return (
+    <small className="muted template-vars" data-testid="template-vars" title={TEMPLATE_VARIABLES.map((v) => `{{${v.name}}}：${v.label}`).join('\n')}>
+      变量：{TEMPLATE_VARIABLES.map((v) => (
+        <code key={v.name} title={v.label}>{`{{${v.name}}}`}</code>
+      ))}
+      ，选用时自动填入
+    </small>
   );
 }

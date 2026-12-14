@@ -5,7 +5,7 @@ import { TrackChangesUnsupportedError, UnsupportedOperationError, truncateEnd, t
 export type PowerPointRunner = <T>(fn: (ctx: PowerPoint.RequestContext) => Promise<T>) => Promise<T>;
 export class PowerPointDocumentAdapter implements OfficeDocumentAdapter {
   readonly host = 'powerpoint' as const;
-  readonly isLive = true;
+  readonly isLive: boolean = true;
   private run: PowerPointRunner;
   private supports: RequirementCheck;
   constructor(opts: { run?: PowerPointRunner; isSetSupported?: RequirementCheck } = {}) {

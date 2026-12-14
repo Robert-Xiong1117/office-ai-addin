@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { attachmentFromRange, textForApply, type ChatController, type LongContent } from '../../core/chat';
 import type { RangeChoice } from '../../core/chunking';
 import type { ChatTurn, ContextAttachment } from '../../core/conversations';
-import { getPromptTemplateStore, type PromptTemplateStore } from '../../core/promptTemplates';
+import { defaultTemplateVariables, getPromptTemplateStore, interpolateTemplate, templateVariablesIn, type PromptTemplateStore } from '../../core/promptTemplates';
 import type { ApplyMode } from '../../office/types';
 import { useConversations } from '../hooks';
 import { useContextBudgetPref, useTrackChangesPref } from '../preferences';
@@ -10,6 +10,7 @@ import { ConversationList } from './ConversationList';
 import { ExportMenu } from './ExportMenu';
 import { LongContentPicker } from './LongContentPicker';
 import { applyLabel, attachmentLabel, MessageItem, type ApplyFeedback, type PreviewState } from './MessageItem';
+import { hasCustomParams, SessionParamsPanel } from './SessionParamsPanel';
 import { TemplatePicker } from './TemplatePicker';
 
 const LANGUAGES = ['英文', '中文', '日文', '韩文', '法文', '德文', '西班牙文'];
@@ -47,6 +48,7 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMa
   const [previews, setPreviews] = useState<Record<string, PreviewState>>({});
   const [longPick, setLongPick] = useState<LongContent | null>(null);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [showParams, setShowParams] = useState(false);
   const [exportNotice, setExportNotice] = useState<{ text: string; ok: boolean } | null>(null);
   const templates = useMemo(() => templateStore ?? getPromptTemplateStore(), [templateStore]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -120,6 +122,20 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMa
         throw e;
       }
     });
+  };
+
+  /** Put a picked template into the input with `{{selection}}` / `{{host}}` / `{{date}}` filled in. */
+  const fillTemplate = async (text: string) => {
+    const vars = defaultTemplateVariables(doc.host);
+    if (templateVariablesIn(text).includes('selection')) {
+      try {
+        vars.selection = await doc.getSelectedText();
+      } catch {
+        /* no selection: the placeholder becomes a hint */
+      }
+    }
+    setInput(interpolateTemplate(text, vars));
+    inputRef.current?.focus();
   };
 
   const runAction = (id: string) => void guard(() => controller.runAction(id, { targetLanguage: language }));
@@ -323,6 +339,16 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMa
           >
             模板
           </button>
+          <button
+            type="button"
+            className={`btn ghost sm ${hasCustomParams(state) ? 'on' : ''}`}
+            aria-label="会话参数"
+            aria-expanded={showParams}
+            title="附加系统提示词 / Temperature / Max Tokens（当前会话或全局默认）"
+            onClick={() => setShowParams(!showParams)}
+          >
+            参数{hasCustomParams(state) ? ' •' : ''}
+          </button>
           <button type="button" className="btn ghost sm" onClick={() => attach('selection')} title="把当前选区作为上下文附件">
             + 选区{selectionChars ? `（${selectionChars} 字）` : ''}
           </button>
@@ -348,13 +374,12 @@ export function ChatPanel({ controller, hasConnector, onOpenConnectors, onOpenMa
           <TemplatePicker
             store={templates}
             host={doc.host}
-            onPick={(text) => {
-              setInput(text);
-              inputRef.current?.focus();
-            }}
+            onPick={(text) => void fillTemplate(text)}
             onClose={() => setShowTemplates(false)}
           />
         )}
+
+        {showParams && <SessionParamsPanel store={store} state={state} onClose={() => setShowParams(false)} />}
 
         {longPick && (
           <LongContentPicker long={longPick} budget={budget} onBudgetChange={setBudget} onPick={pickRange} onCancel={() => setLongPick(null)}

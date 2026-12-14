@@ -282,7 +282,10 @@ export class ChatController {
       historyAttachmentChars: this.opts.historyAttachmentChars,
     });
     const base = meta.actionId ? DEFAULT_SYSTEM_PROMPT : (this.opts.systemPrompt ?? CHAT_SYSTEM_PROMPT);
-    const systemPrompt = [base, config.systemPrompt].filter((s) => s?.trim()).join('\n\n');
+    // Session / global parameters: the custom system prompt is appended (built-in rules stay),
+    // temperature / max tokens override the connector defaults for this request only.
+    const params = this.store.getEffectiveSettings(conversationId);
+    const systemPrompt = [base, config.systemPrompt, params.systemPrompt].filter((s) => s?.trim()).join('\n\n');
 
     const ctrl = new AbortController();
     this.setCurrent({ ctrl, conversationId });
@@ -306,7 +309,13 @@ export class ChatController {
       return this.store.get(conversationId)?.messages.find((m) => m.id === turn.id);
     };
     try {
-      for await (const chunk of provider.stream({ messages, systemPrompt, signal: ctrl.signal })) {
+      for await (const chunk of provider.stream({
+        messages,
+        systemPrompt,
+        ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+        ...(params.maxTokens !== undefined ? { maxTokens: params.maxTokens } : {}),
+        signal: ctrl.signal,
+      })) {
         if (chunk.type === 'text') {
           text += chunk.text;
           this.store.updateMessage(conversationId, turn.id, { content: text }, { persist: false });

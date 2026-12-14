@@ -48,6 +48,35 @@ export interface ChatTurn {
   suggestedApply?: ApplyMode;
 }
 
+/** Per-conversation (or global default) model parameters; unset fields fall back to the connector. */
+export interface ConversationSettings {
+  /** Extra system prompt appended after the built-in and connector prompts. */
+  systemPrompt?: string;
+  /** 0.0–2.0 */
+  temperature?: number;
+  /** Max output tokens (1–200,000). */
+  maxTokens?: number;
+}
+
+export const SETTINGS_LIMITS = { systemPrompt: 4000, temperatureMin: 0, temperatureMax: 2, maxTokensMin: 1, maxTokensMax: 200_000 } as const;
+
+/**
+ * Keep only well-formed settings (storage and UI input are untrusted): strings are trimmed and
+ * capped, temperature is clamped to 0–2 (two decimals), max tokens must be a positive integer.
+ * Returns undefined when nothing valid remains.
+ */
+export function sanitizeSettings(raw: unknown): ConversationSettings | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  const out: ConversationSettings = {};
+  if (typeof o.systemPrompt === 'string' && o.systemPrompt.trim()) out.systemPrompt = o.systemPrompt.trim().slice(0, SETTINGS_LIMITS.systemPrompt);
+  const t = typeof o.temperature === 'string' && o.temperature.trim() ? Number(o.temperature) : o.temperature;
+  if (typeof t === 'number' && Number.isFinite(t)) out.temperature = Math.round(Math.min(SETTINGS_LIMITS.temperatureMax, Math.max(SETTINGS_LIMITS.temperatureMin, t)) * 100) / 100;
+  const m = typeof o.maxTokens === 'string' && o.maxTokens.trim() ? Number(o.maxTokens) : o.maxTokens;
+  if (typeof m === 'number' && Number.isInteger(m) && m >= SETTINGS_LIMITS.maxTokensMin && m <= SETTINGS_LIMITS.maxTokensMax) out.maxTokens = m;
+  return Object.keys(out).length ? out : undefined;
+}
+
 export interface Conversation {
   id: string;
   title: string;
@@ -56,11 +85,54 @@ export interface Conversation {
   createdAt: number;
   updatedAt: number;
   messages: ChatTurn[];
+  /** Session-level overrides of the global default parameters. */
+  settings?: ConversationSettings;
 }
 
 export interface ConversationState {
   conversations: Conversation[];
   activeId: string | null;
+  /** Global default parameters applied to every conversation without its own value. */
+  defaults?: ConversationSettings;
+}
+
+export interface ConversationSearchHit {
+  conversation: Conversation;
+  /** Where the first match was found. */
+  field: 'title' | 'message';
+  /** Short excerpt around the first message match (empty for title-only hits). */
+  snippet: string;
+}
+
+function excerpt(text: string, at: number, length: number, radius = 18): string {
+  const flat = (s: string) => s.replace(/\s+/g, ' ');
+  const start = Math.max(0, at - radius);
+  const end = Math.min(text.length, at + length + radius);
+  return (start > 0 ? '…' : '') + flat(text.slice(start, end)).trim() + (end < text.length ? '…' : '');
+}
+
+/**
+ * Local, case-insensitive search over conversation titles and message text. Whitespace-separated
+ * terms must all match (anywhere in the title or messages). An empty query returns every conversation.
+ */
+export function searchConversations(conversations: Conversation[], query: string): ConversationSearchHit[] {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+  if (!terms.length) return conversations.map((conversation) => ({ conversation, field: 'title', snippet: '' }));
+  const hits: ConversationSearchHit[] = [];
+  for (const conversation of conversations) {
+    const title = conversation.title.toLowerCase();
+    const bodies = conversation.messages.map((m) => m.content);
+    const lower = bodies.map((b) => b.toLowerCase());
+    if (!terms.every((t) => title.includes(t) || lower.some((b) => b.includes(t)))) continue;
+    if (terms.every((t) => title.includes(t))) {
+      hits.push({ conversation, field: 'title', snippet: '' });
+      continue;
+    }
+    const term = terms.find((t) => !title.includes(t)) ?? terms[0];
+    const i = lower.findIndex((b) => b.includes(term));
+    hits.push({ conversation, field: 'message', snippet: i < 0 ? '' : excerpt(bodies[i], lower[i].indexOf(term), term.length) });
+  }
+  return hits;
 }
 
 export const CONVERSATIONS_KEY = 'office-ai-addin.conversations.v1';
@@ -120,8 +192,9 @@ export class ConversationStore {
       const parsed = JSON.parse(raw) as Partial<ConversationState>;
       const conversations = (Array.isArray(parsed.conversations) ? parsed.conversations : [])
         .filter((c): c is Conversation => !!c && typeof c.id === 'string' && Array.isArray(c.messages))
-        .map((c) => ({
+        .map(({ settings, ...c }) => ({
           ...c,
+          ...(sanitizeSettings(settings) ? { settings: sanitizeSettings(settings) } : {}),
           title: typeof c.title === 'string' && c.title ? c.title : DEFAULT_TITLE,
           // A turn still "streaming" after a reload was interrupted.
           messages: c.messages
@@ -135,7 +208,8 @@ export class ConversationStore {
               : m)),
         }));
       const activeId = conversations.some((c) => c.id === parsed.activeId) ? parsed.activeId! : (conversations[0]?.id ?? null);
-      return { conversations, activeId };
+      const defaults = sanitizeSettings(parsed.defaults);
+      return defaults ? { conversations, activeId, defaults } : { conversations, activeId };
     } catch {
       return { conversations: [], activeId: null };
     }
@@ -153,7 +227,7 @@ export class ConversationStore {
     let conversations = this.state.conversations;
     for (;;) {
       try {
-        this.storage.setItem(CONVERSATIONS_KEY, JSON.stringify({ conversations, activeId: this.state.activeId }));
+        this.storage.setItem(CONVERSATIONS_KEY, JSON.stringify({ conversations, activeId: this.state.activeId, defaults: this.state.defaults }));
         return;
       } catch {
         if (conversations.length <= 1) return; // give up silently; in-memory state is still intact
@@ -222,6 +296,30 @@ export class ConversationStore {
     this.emit(true);
   }
 
+  /** Replace (or with `undefined`, clear) a conversation's own parameters. Invalid fields are dropped. */
+  setConversationSettings(id: string, settings: ConversationSettings | undefined): void {
+    const clean = sanitizeSettings(settings);
+    this.mutate(id, ({ settings: _old, ...c }) => (clean ? { ...c, settings: clean } : c), { touch: false });
+  }
+
+  /** Replace (or clear) the global default parameters. */
+  setDefaultSettings(settings: ConversationSettings | undefined): void {
+    const clean = sanitizeSettings(settings);
+    const { defaults: _old, ...rest } = this.state;
+    this.state = clean ? { ...rest, defaults: clean } : rest;
+    this.emit(true);
+  }
+
+  getDefaultSettings(): ConversationSettings {
+    return { ...this.state.defaults };
+  }
+
+  /** Parameters for a request: the conversation's own values over the global defaults. */
+  getEffectiveSettings(id: string | null | undefined): ConversationSettings {
+    const own = id ? this.get(id)?.settings : undefined;
+    return { ...this.state.defaults, ...own };
+  }
+
   /** Remove all messages of a conversation (keeps the conversation itself). */
   clearMessages(id: string): void {
     this.mutate(id, (c) => ({ ...c, messages: [], title: c.customTitle ? c.title : DEFAULT_TITLE }));
@@ -264,8 +362,10 @@ export class ConversationStore {
   }
 
   clearAll(): void {
-    this.state = { conversations: [], activeId: null };
+    // History goes; the global default parameters are a preference and survive.
+    const defaults = this.state.defaults;
+    this.state = defaults ? { conversations: [], activeId: null, defaults } : { conversations: [], activeId: null };
     try { this.storage.removeItem(CONVERSATIONS_KEY); } catch { /* in-memory clear still works */ }
-    this.emit(false);
+    this.emit(!!defaults);
   }
 }

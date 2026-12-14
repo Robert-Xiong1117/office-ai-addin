@@ -117,6 +117,57 @@ export function templateToInput(t: Pick<PromptTemplate, 'system' | 'instruction'
   return system ? `【角色设定】${system}\n\n${t.instruction.trim()}` : t.instruction.trim();
 }
 
+// ---------------------------------------------------------------- variables
+
+export type TemplateVariableName = 'selection' | 'host' | 'date' | 'time';
+export type TemplateVariables = Partial<Record<TemplateVariableName, string>>;
+
+/** Supported placeholders (shown in the picker). */
+export const TEMPLATE_VARIABLES: readonly { name: TemplateVariableName; label: string; missing: string }[] = [
+  { name: 'selection', label: '当前选中文本', missing: '【未选中文本】' },
+  { name: 'host', label: '宿主（Word / Excel / PowerPoint）', missing: '【未知宿主】' },
+  { name: 'date', label: '今天日期 YYYY-MM-DD', missing: '' },
+  { name: 'time', label: '当前时间 HH:mm', missing: '' },
+];
+
+/** Longest value substituted for one placeholder (a huge selection belongs in an attachment). */
+export const TEMPLATE_VARIABLE_MAX_CHARS = 8000;
+const PLACEHOLDER = /\{\{\s*([A-Za-z_][\w]*)\s*\}\}/g;
+
+/** Names of the supported placeholders used in a text. */
+export function templateVariablesIn(text: string): TemplateVariableName[] {
+  const known = new Set<string>(TEMPLATE_VARIABLES.map((v) => v.name));
+  return [...new Set([...text.matchAll(PLACEHOLDER)].map((m) => m[1].toLowerCase()).filter((n) => known.has(n)))] as TemplateVariableName[];
+}
+
+/** Default values for `{{host}}`, `{{date}}` and `{{time}}` (local time). */
+export function defaultTemplateVariables(host?: string, now: Date = new Date()): TemplateVariables {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const label = host && host !== 'mock' && host in TEMPLATE_HOST_LABELS ? TEMPLATE_HOST_LABELS[host as TemplateHost] : host === 'mock' ? 'Word' : undefined;
+  return {
+    ...(label ? { host: label } : {}),
+    date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+    time: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+  };
+}
+
+/**
+ * Replace `{{selection}}` / `{{host}}` / `{{date}}` / `{{time}}` placeholders (case-insensitive,
+ * inner spaces allowed). Plain string substitution in a single pass: values are never re-scanned,
+ * evaluated or treated as replacement patterns. Known variables without a value become a clear hint
+ * (or nothing, with `missing: 'blank'`); unknown placeholders are left untouched.
+ */
+export function interpolateTemplate(text: string, vars: TemplateVariables, opts: { missing?: 'hint' | 'blank' } = {}): string {
+  const known = new Map(TEMPLATE_VARIABLES.map((v) => [v.name as string, v]));
+  return text.replace(PLACEHOLDER, (whole, rawName: string) => {
+    const def = known.get(rawName.toLowerCase());
+    if (!def) return whole;
+    const value = vars[def.name];
+    if (value === undefined || !value.trim()) return opts.missing === 'blank' ? '' : def.missing;
+    return value.length > TEMPLATE_VARIABLE_MAX_CHARS ? `${value.slice(0, TEMPLATE_VARIABLE_MAX_CHARS)}…[truncated]` : value;
+  });
+}
+
 /** Does the template apply to the current host? `mock` (browser) shows everything. */
 export function templateMatchesHost(t: Pick<PromptTemplate, 'host'>, host?: string): boolean {
   return !host || host === 'mock' || t.host === 'any' || t.host === host;

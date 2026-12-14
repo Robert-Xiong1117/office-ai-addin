@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import type { Conversation, ConversationStore } from '../../core/conversations';
+import { useMemo, useState } from 'react';
+import { searchConversations, type Conversation, type ConversationStore } from '../../core/conversations';
+import '../ux.css';
 
 interface Props {
   store: ConversationStore;
@@ -21,6 +22,9 @@ function formatTime(t: number) {
 export function ConversationList({ store, conversations, activeId, busy, onClose }: Props) {
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const searching = !!query.trim();
+  const hits = useMemo(() => searchConversations(conversations, query), [conversations, query]);
 
   const commitRename = () => {
     if (renaming) store.rename(renaming.id, renaming.title);
@@ -35,9 +39,31 @@ export function ConversationList({ store, conversations, activeId, busy, onClose
           收起
         </button>
       </div>
+      {conversations.length > 0 && (
+        <div className="conv-search" role="search">
+          <input
+            type="search"
+            aria-label="搜索会话"
+            placeholder="搜索标题或消息内容"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+          />
+          {searching && (
+            <button type="button" className="btn ghost sm" aria-label="清空搜索" onClick={() => setQuery('')}>
+              ×
+            </button>
+          )}
+        </div>
+      )}
+      {searching && (
+        <small className="muted conv-search-hint" role="status" data-testid="conv-search-hint">
+          {hits.length ? `命中 ${hits.length} / ${conversations.length} 个会话` : '没有匹配的会话'}
+        </small>
+      )}
       {!conversations.length && <p className="muted empty">还没有会话</p>}
       <ul>
-        {conversations.map((c) => (
+        {hits.map(({ conversation: c, snippet }) => (
           <li key={c.id} className={c.id === activeId ? 'active' : ''}>
             {renaming?.id === c.id ? (
               <form
@@ -69,6 +95,7 @@ export function ConversationList({ store, conversations, activeId, busy, onClose
                 title={c.title}
               >
                 <span className="conv-title">{c.title}</span>
+                {searching && snippet && <small className="conv-snippet muted">{snippet}</small>}
                 <small className="muted">
                   {c.messages.length} 条 · {formatTime(c.updatedAt)}
                 </small>

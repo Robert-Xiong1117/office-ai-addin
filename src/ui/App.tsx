@@ -3,10 +3,13 @@ import { DocumentAssistant } from '../core/assistant';
 import { ChatController, type ResolvedConnector } from '../core/chat';
 import { ConversationStore } from '../core/conversations';
 import { collectProviderSecrets } from '../core/exportConversation';
-import type { HostInfo } from '../office/detect';
+import { mockHostOf, type HostInfo, type MockHostKind } from '../office/detect';
 import { MockDocumentAdapter } from '../office/mock';
 import { MockExcelDocumentAdapter } from '../office/mockExcel';
 import { MockExcelPanel } from './components/MockExcelPanel';
+import { MockHostSwitcher } from './components/MockHostSwitcher';
+import { MockPowerPointPanel } from './components/MockPowerPointPanel';
+import { MockPowerPointDocumentAdapter } from '../office/mockPowerPoint';
 import type { OfficeDocumentAdapter } from '../office/types';
 import { isEnabled, type ProviderConfigStore } from '../providers/configStore';
 import { fetchForConnector } from '../providers/proxy';
@@ -29,6 +32,8 @@ export interface AppProps {
   registry?: ProviderRegistry;
   /** Injected in tests to stub network calls (wrapped by the proxy fetch for proxy-mode connectors). */
   fetchImpl?: FetchLike;
+  /** Browser mock only: switch the simulated host (Word / Excel / PowerPoint). */
+  onSwitchMockHost?: (kind: MockHostKind) => void;
 }
 
 /** Build the provider for the store's active connector, routed directly or via the local proxy. */
@@ -48,7 +53,8 @@ const TOOL_TABS: Array<{ id: Exclude<View, 'connectors' | 'diagnostics'>; label:
   { id: 'revisions', label: '修订审阅', title: '逐条查看 / 接受 / 拒绝文档修订' },
 ];
 
-export function App({ adapter, hostInfo, store, conversations, registry = defaultRegistry, fetchImpl }: AppProps) {
+export function App({ adapter, hostInfo, store, conversations, registry = defaultRegistry, fetchImpl, onSwitchMockHost }: AppProps) {
+  const mockHost = mockHostOf(adapter);
   const settings = useProviderSettings(store);
   const [view, setView] = useState<View>(() => (settings.providers.length === 0 ? 'connectors' : 'chat'));
   // The Map-Reduce panel stays mounted once opened so a running job survives tab switches.
@@ -132,6 +138,8 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
         </button>
       </header>
 
+      {mockHost && onSwitchMockHost && <MockHostSwitcher current={mockHost} onSwitch={onSwitchMockHost} />}
+
       {view !== 'connectors' && view !== 'diagnostics' && (
         <nav className="view-tabs" role="tablist" aria-label="功能视图">
           {TOOL_TABS.map((t) => (
@@ -177,6 +185,7 @@ export function App({ adapter, hostInfo, store, conversations, registry = defaul
         )}
         {adapter instanceof MockDocumentAdapter && <MockDocumentPanel adapter={adapter} />}
         {adapter instanceof MockExcelDocumentAdapter && <MockExcelPanel adapter={adapter} />}
+        {adapter instanceof MockPowerPointDocumentAdapter && <MockPowerPointPanel adapter={adapter} />}
       </main>
     </div>
   );

@@ -1,6 +1,7 @@
 import { ExcelDocumentAdapter } from './excel';
 import { MockDocumentAdapter } from './mock';
 import { MockExcelDocumentAdapter } from './mockExcel';
+import { MockPowerPointDocumentAdapter } from './mockPowerPoint';
 import { PowerPointDocumentAdapter } from './powerpoint';
 import type { HostKind, OfficeDocumentAdapter } from './types';
 import { WordDocumentAdapter } from './word';
@@ -72,10 +73,63 @@ export function createDocumentAdapter(host: HostKind): OfficeDocumentAdapter {
   return ADAPTER_FACTORIES[host]();
 }
 
+/** Hosts the browser mock can impersonate (`?mockHost=word|excel|powerpoint`). */
+export type MockHostKind = 'word' | 'excel' | 'powerpoint';
+export const MOCK_HOSTS: readonly MockHostKind[] = ['word', 'excel', 'powerpoint'];
+
+/** Read `?mockHost=` from a query string; unknown / missing values mean the Word mock. */
+export function parseMockHost(search: string | undefined): MockHostKind {
+  const v = new URLSearchParams(search ?? '').get('mockHost')?.trim().toLowerCase();
+  return v === 'excel' || v === 'powerpoint' ? v : 'word';
+}
+
+/** Which mock host an adapter represents, or undefined for live Office adapters. */
+export function mockHostOf(adapter: OfficeDocumentAdapter): MockHostKind | undefined {
+  if (adapter.isLive) return undefined;
+  if (adapter instanceof MockExcelDocumentAdapter) return 'excel';
+  if (adapter instanceof MockPowerPointDocumentAdapter) return 'powerpoint';
+  if (adapter instanceof MockDocumentAdapter) return 'word';
+  return undefined;
+}
+
+/** Build the browser mock for one host (no Office.js needed). */
+export function createMockHost(kind: MockHostKind, reason?: string): { info: HostInfo; adapter: OfficeDocumentAdapter } {
+  if (kind === 'excel') return { info: { host: 'excel', isMock: true, reason: 'Browser Excel mock (no formula calculation)' }, adapter: new MockExcelDocumentAdapter() };
+  if (kind === 'powerpoint') return { info: { host: 'powerpoint', isMock: true, reason: 'Browser PowerPoint mock' }, adapter: new MockPowerPointDocumentAdapter() };
+  return { info: { host: 'mock', reason: reason ?? 'Browser Word mock' }, adapter: new MockDocumentAdapter() };
+}
+
+/** Keep the address bar in sync with the chosen mock host (no reload; Word drops the parameter). */
+export function mockHostUrl(href: string, kind: MockHostKind): string {
+  const url = new URL(href);
+  if (kind === 'word') url.searchParams.delete('mockHost');
+  else url.searchParams.set('mockHost', kind);
+  return url.toString();
+}
+
+/**
+ * Mirror the chosen mock host in the address bar (browser mock only, never inside Office).
+ * Office.js sets `history.replaceState` to null on the instance; the `History.prototype` method
+ * still works outside Office. The switch itself never depends on this: on failure the URL stays.
+ */
+export function syncMockHostUrl(kind: MockHostKind, win: Pick<Window, 'history' | 'location'> | undefined = typeof window !== 'undefined' ? window : undefined): boolean {
+  try {
+    if (!win?.history) return false;
+    const own = win.history.replaceState as unknown;
+    const replace = typeof own === 'function' ? own : (Object.getPrototypeOf(win.history) as History | null)?.replaceState;
+    if (typeof replace !== 'function') return false;
+    replace.call(win.history, win.history.state, '', mockHostUrl(win.location.href, kind));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function initDocumentAdapter(office?: OfficeLike, timeoutMs?: number) {
   const info = await detectHost(office, timeoutMs);
-  if (info.host === 'mock' && typeof location !== 'undefined' && new URLSearchParams(location.search).get('mockHost') === 'excel') {
-    return { info: { host: 'excel' as const, isMock: true, reason: 'Browser Excel mock (no formula calculation)' }, adapter: new MockExcelDocumentAdapter() };
+  if (info.host === 'mock') {
+    // Real Office hosts never reach here, so a query parameter cannot override them.
+    return createMockHost(parseMockHost(typeof location !== 'undefined' ? location.search : ''), info.reason);
   }
   return { info, adapter: createDocumentAdapter(info.host) };
 }

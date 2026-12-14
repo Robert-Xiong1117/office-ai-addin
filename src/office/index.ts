@@ -2,6 +2,7 @@ export * from './types';
 export { WordDocumentAdapter, TRACK_ALL, type WordRunner, type WordAdapterOptions } from './word';
 export { ExcelDocumentAdapter } from './excel';
 export { MockExcelDocumentAdapter } from './mockExcel';
+export { MockPowerPointDocumentAdapter, SAMPLE_SLIDES, type MockPowerPointState, type MockSlide, type MockShape, type MockPptSelection } from './mockPowerPoint';
 export { parseExcelData, serializeExcelRange } from './excelData';
 export { parseSlideOutline } from './pptData';
 export { PowerPointDocumentAdapter } from './powerpoint';

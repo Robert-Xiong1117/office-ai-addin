@@ -33,17 +33,18 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │   │   ├── excel.ts           #   ExcelDocumentAdapter（结构化读写、公式、相邻插入与批注）
 │   │   ├── powerpoint.ts      #   PowerPointDocumentAdapter（选区、整套文本大纲、文本框与新建页）
 │   │   ├── mock.ts            #   MockDocumentAdapter（浏览器独立调试，记录修订写入，支持逐条接受/拒绝）
-│   │   └── detect.ts          #   宿主检测 + 适配器工厂（无 Office/超时自动回退 Mock）
+│   │   ├── mockPowerPoint.ts  #   MockPowerPointDocumentAdapter（内存演示稿，复用 PowerPointDocumentAdapter 读写与新建页逻辑）
+│   │   └── detect.ts          #   宿主检测 + 适配器工厂（无 Office/超时自动回退 Mock；`?mockHost=` 选择模拟宿主）
 │   ├── core/                  # 文档 AI 编排、多轮对话与动作引擎
 │   │   ├── actions.ts         #   快捷动作定义与 ActionRegistry（润色/总结/翻译/续写/审阅/自定义）
 │   │   ├── prompt.ts          #   上下文渲染、消息组装、输出清洗
 │   │   ├── assistant.ts       #   DocumentAssistant：取上下文 / 写回文档（按宿主能力）
-│   │   ├── conversations.ts   #   ConversationStore：多会话 + 消息历史持久化（KeyValueStorage 抽象）
+│   │   ├── conversations.ts   #   ConversationStore：多会话 + 消息历史持久化（KeyValueStorage 抽象）、本地会话搜索、会话级/全局参数
 │   │   ├── chat.ts            #   ChatController：发送 / 快捷动作回合 / 停止 / 重新生成 / 附件（含长文分段）/ 写回
 │   │   ├── diff.ts            #   零依赖文本 Diff（Myers，段落/词/字三级、中英文混排、复杂度上限）
 │   │   ├── chunking.ts        #   长文档结构感知分块、首尾窗口、Token 粗估与上下文预算
 │   │   ├── mapReduce.ts       #   长文档跨分段 Map-Reduce：并发/重试/取消/递归归约/进度回调、写入会话
-│   │   ├── promptTemplates.ts #   Prompt 模板库：内置办公模板 + 自定义模板 CRUD（容错 localStorage，配额/脏数据降级）
+│   │   ├── promptTemplates.ts #   Prompt 模板库：内置办公模板 + 自定义模板 CRUD（容错 localStorage，配额/脏数据降级）、安全变量插值
 │   │   ├── exportConversation.ts # 会话导出 Markdown（标题/时间/模型/多轮消息/附件元信息，API Key 脱敏）
 │   │   └── markdown.ts        #   零依赖安全 Markdown 解析（AST）+ 纯文本转换（写回文档用）
 │   └── ui/                    # Taskpane 侧边栏（适配 320–420px）
@@ -55,18 +56,20 @@ OpenRouter / Ollama / 任意 OpenAI 兼容端点）。可挂载选区或全文�
 │       │   ├── LongContentPicker.tsx # 超长全文/选区的分段挂载选择（第 i/N 段、首尾摘要窗口、预算）
 │       │   ├── MapReducePanel.tsx   # 长文汇总：模板/自定义提示词、预算与并发、分段进度、可折叠中间结果、取消、写回
 │       │   ├── RevisionPanel.tsx    # 修订审阅：新增/删除样式、作者与时间、单条接受/拒绝、全部接受/拒绝、刷新
-│       │   ├── ConversationList.tsx # 历史会话：切换、重命名、删除
+│       │   ├── ConversationList.tsx # 历史会话：标题/正文即时搜索、切换、重命名、删除
+│       │   ├── SessionParamsPanel.tsx # 输入区「参数」浮层：附加系统提示词、Temperature、Max Tokens（当前会话 / 全局默认）
 │       │   ├── TemplatePicker.tsx   # 输入区「模板」弹层：按宿主筛选选择模板、管理自定义模板
 │       │   ├── ExportMenu.tsx       # 聊天顶栏「导出」：下载 .md / 复制 Markdown
 │       │   ├── Markdown.tsx         # 用 React 元素渲染 AST（无 innerHTML），代码块一键复制
 │       │   ├── ConnectorPanel.tsx   # 连接器卡片列表 + 本地代理设置
 │       │   ├── ConnectorEditor.tsx  # 新增/编辑表单、拉取模型（可筛选）、测试连接
 │       │   ├── HostDiagnostics.tsx  # 宿主诊断面板：运行时、HTTPS/混合内容、WordApi 1.3~1.6 矩阵、代理 /health 检测与脱敏复制
-│       │   └── HostBadge / MockDocumentPanel / MockExcelPanel
+│       │   └── HostBadge / MockHostSwitcher / MockDocumentPanel / MockExcelPanel / MockPowerPointPanel
 │       ├── hooks.ts           #   store 订阅、剪贴板（含 WebView 兜底）
 │       ├── preferences.ts     #   界面偏好（修订开关、上下文预算）安全持久化，localStorage 异常时降级为内存
 │       ├── styles.css         #   浅/深色自适应，窄屏布局
 │       ├── tools.css          #   长文汇总 / 修订审阅面板与标签栏样式（380px 窄屏）
+│       ├── ux.css             #   模拟宿主切换条、PPT 模拟面板、会话搜索、参数浮层样式（380px 窄屏）
 │       └── main.tsx           #   启动：检测宿主 → 创建适配器 → 渲染
 ├── server/
 │   ├── proxy.ts               # 本地 CORS 代理（仅 Node 内置模块，node 直接运行 TS）
@@ -115,6 +118,8 @@ npm run dev:proxy    # 同上，并在同一进程中启动本地 CORS 代理（
 | 能力 | 说明 |
 | --- | --- |
 | 多会话 | 顶部 ☰ 打开历史会话：切换、重命名、删除；“＋ 新建”创建会话，“清空”清除当前会话消息（二次确认，不依赖 Office WebView 中被禁用的 `confirm`）。会话与消息持久化在 `localStorage`（键 `office-ai-addin.conversations.v1`），首条消息自动作为标题，最多保留 50 个会话，配额不足时自动丢弃最旧会话。 |
+| 会话搜索 | 历史会话抽屉顶部的搜索框按**标题与消息正文**即时过滤（本地、不区分大小写，空格分隔的多个关键词需同时命中），显示「命中 N / M 个会话」与正文片段；无结果时提示“没有匹配的会话”，× 或 Esc 一键清空。 |
+| 会话参数 | 输入区「参数」按钮展开紧凑浮层，可为**当前会话**或**全局默认**设置：附加系统提示词（追加在内置提示词与连接器提示词之后，不替换办公规则）、Temperature（0.0–2.0，滑块 + 数值）、Max Tokens（1–200,000 整数）。留空即沿用连接器设置；会话值优先于全局默认，「跟随全局」清除会话覆盖。发送、快捷动作与重新生成都会把生效参数透传给 OpenAI 兼容（`temperature` / `max_tokens`）、Anthropic（`temperature` / `max_tokens`）与 Gemini（`generationConfig`）适配器。参数随会话保存在同一 `localStorage` 键中，读取时逐字段校验（越界温度夹到 0–2，非法 Token 丢弃），配额不足时沿用会话存储的降级逻辑并在内存中继续生效。按钮上的 “•” 表示存在自定义参数。 |
 | 消息 | 用户 / AI 角色、每条回答标注 **连接器 · 模型**、生成中 / 已停止 / 出错状态、token 用量；“停止生成”保留已生成内容；最后一条回答支持“重新生成”，出错时为“重试”；“复制”复制原始 Markdown。 |
 | Markdown | 自研零依赖解析器：标题、粗体/斜体/删除线、有序/无序/嵌套列表、引用、行内代码、带“复制”按钮的代码块、表格（含对齐）、分隔线、链接。渲染**只生成 React 元素、从不使用 `innerHTML`**：模型输出中的 `<script>`、`<img onerror>` 等 HTML 一律按文本显示；链接仅允许 `http/https/mailto`（拦截 `javascript:`、`data:` 等），并带 `rel="noopener noreferrer"`。流式输出中未闭合的代码块也能正常显示。 |
 | 键盘与滚动 | Enter 发送、Shift+Enter 换行（输入法组字时不误发）；流式输出自动跟随到底部，用户向上滚动后不再抢滚动条，发送新消息时恢复跟随。 |
@@ -151,6 +156,10 @@ PowerPoint「追加文本 / 新建页」将普通文字写入当前页文本框�
 每次最多 30 页，每页最多 20 个要点。标题摘要取首个非空文本形状；不读取图片 OCR、图表、表格、分组形状或备注页。讲稿写入文本框，非演讲者备注。文本框使用固定位置，可能与已有形状重叠，需在 PowerPoint 中调整排版；新建页使用宿主默认布局。多批次宿主写入不是事务，Office 中途报错可能留下部分新建页。未进行真实 Excel / PowerPoint 桌面端实测。
 
 浏览器调试 Excel：运行开发服务器后打开 `http://localhost:3000/?mockHost=excel`（启用证书时使用 HTTPS），页面下方「Excel 模拟表格」可设置选区、写入数据并刷新结果。模拟器复用实际 Excel 适配器和表格解析逻辑，只保存公式，不计算结果；无 Office 宿主时才启用，不会覆盖真实宿主。
+
+浏览器调试 PowerPoint：打开 `http://localhost:3000/?mockHost=powerpoint`。`MockPowerPointDocumentAdapter` 内置 3 页示例演示稿，继承真实 `PowerPointDocumentAdapter`，大纲读取、当前页、追加文本框与 `createSlides`（JSON / `#` 标题 / `---` 分页）都走生产代码，只把 `Office.context.document` 的文本选区模拟在内存里。页面下方「PowerPoint 模拟演示稿」可切换页码、点击文本框或输入文字选中、替换选区、追加文本框、按大纲新建幻灯片，并读取选区 / 当前页大纲 / 全部概览；聊天中的快捷动作与“应用到文档”写回会实时反映在面板里。
+
+**三宿主一键切换**：浏览器 Mock 模式（非真实 Office）下，顶栏下方出现一条细的「模拟宿主 Word / Excel / PPT」切换条，点击即切换适配器并同步地址栏 `?mockHost=`（不刷新页面；各宿主的模拟文档在本次页面内保留各自状态）。`?mockHost=word` 或不带参数为 Word 模拟文档。在真实 Office 宿主中切换条不显示，查询参数也不会覆盖真实宿主。
 
 ### 长文档分段挂载与上下文预算
 
@@ -367,6 +376,7 @@ npm run unsideload:mac -- --host all        # 逐个宿主校验 <Id> 归属后�
 
 - **模板**：聊天输入区附件行的「模板」按钮打开轻量弹层（适配 320–420px 窄屏），按当前宿主筛选，点击即填充输入框（不自动发送，可继续编辑）。
   内置「学术/商务润色」「会议纪要结构化」「英汉对照翻译」「公式解释与排错」「PPT 逐页讲稿」；「管理自定义」可新增/编辑/删除模板（名称、分类、适用宿主、可选系统/角色模板、指令模板）。
+  **模板变量**：模板指令中可写 `{{selection}}`（当前选中文本）、`{{host}}`（Word / Excel / PowerPoint）、`{{date}}`（YYYY-MM-DD）、`{{time}}`（HH:mm），选用模板时自动填入；名称不区分大小写、允许内部空格（`{{ Selection }}`）。替换是一次性的纯文本替换：值中的 `$&`、正则字符、`{{host}}` 等都按原文保留，不会再次展开，也不做任何 `eval` / 代码执行；无选区或宿主未知时填入清晰提示（`【未选中文本】` / `【未知宿主】`），不认识的占位符原样保留；单个变量最多 8,000 字。弹层顶部有简短变量说明。
   自定义模板保存在 `localStorage`（`office-ai-addin.promptTemplates.v1`）：损坏/字段不合法的条目逐条丢弃，存储配额不足或被禁用时仍在本次会话内存中生效并给出提示。内置模板只读。
 - **导出 Markdown**：聊天顶栏「导出」→「下载 .md 文件」或「复制 Markdown」（Office WebView 禁止下载时改用复制）。
   内容包括标题、创建/更新/导出时间、宿主、模型标识（连接器 · 模型）、每轮用户与 AI 消息、出错/停止状态与 token 用量、附件**元信息**（类型、字数、分段、截断）。

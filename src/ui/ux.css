@@ -1,0 +1,40 @@
+/* Mock host switcher, PowerPoint mock deck, conversation search and session parameters (380px-safe). */
+.mock-host-switch { display: flex; align-items: center; gap: 2px; padding: 2px 8px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, #f0a020 8%, var(--surface)); min-width: 0; }
+.mock-host-switch > small { margin-right: 4px; font-size: 11px; white-space: nowrap; }
+.mock-host-switch [role='radio'] { flex: 0 1 auto; min-width: 0; border: 1px solid transparent; background: none; color: var(--muted); font: inherit; font-size: 11px; padding: 1px 8px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.mock-host-switch [role='radio'][aria-checked='true'] { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 40%, transparent); background: color-mix(in srgb, var(--primary) 10%, transparent); font-weight: 600; }
+
+.mock-ppt { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mock-ppt[open] > * + * { margin-top: 4px; }
+.mock-ppt .row.wrap { flex-wrap: wrap; }
+.mock-ppt textarea, .mock-ppt input { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.mock-ppt textarea { width: 100%; }
+.slide-tabs { display: flex; flex-wrap: wrap; gap: 3px; }
+.slide-tabs [role='tab'] { min-width: 26px; border: 1px solid var(--border); background: var(--surface); color: inherit; border-radius: 4px; font: inherit; font-size: 12px; padding: 1px 6px; cursor: pointer; }
+.slide-tabs [role='tab'][aria-selected='true'] { border-color: var(--primary); color: var(--primary); font-weight: 600; }
+.slide-shapes { list-style: none; margin: 0; padding: 6px; display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); aspect-ratio: auto; }
+.slide-shapes li:first-child .shape-text { font-weight: 600; }
+.slide-shapes li.selected .shape-text { outline: 1px dashed var(--primary); }
+.shape-text { width: 100%; text-align: left; background: none; border: none; color: inherit; font: inherit; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+.shape-text mark { background: color-mix(in srgb, var(--primary) 25%, transparent); color: inherit; }
+.mock-output { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 160px; overflow: auto; }
+.mock-ppt .error-text { color: var(--danger); font-size: 12px; }
+
+.conv-search { display: flex; align-items: center; gap: 2px; margin-top: 4px; min-width: 0; }
+.conv-search input { flex: 1; min-width: 0; box-sizing: border-box; font-size: 12px; padding: 3px 6px; }
+.conv-search-hint { display: block; margin-top: 2px; font-size: 11px; }
+.conv-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+
+.params-panel { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); max-height: 280px; overflow: auto; min-width: 0; }
+.params-panel .seg { display: flex; gap: 2px; }
+.params-panel .seg [aria-selected='true'] { background: color-mix(in srgb, var(--primary) 14%, transparent); }
+.params-panel label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 0; }
+.params-panel textarea { width: 100%; box-sizing: border-box; }
+.params-row { display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
+.params-row input[type='range'] { width: 100%; min-width: 0; }
+.params-num { flex: 0 0 72px; white-space: nowrap; }
+.params-num input { width: 100%; box-sizing: border-box; }
+.params-panel .error-text { color: var(--danger); font-size: 12px; }
+.template-vars { display: block; font-size: 11px; overflow-wrap: anywhere; }
+.template-vars code { margin: 0 2px; font-size: 11px; }
+.conv-search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
